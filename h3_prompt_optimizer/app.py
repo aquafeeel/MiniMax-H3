@@ -56,7 +56,53 @@ PURPOSE_OPTIONS = (
     "参考光线色彩",
     "作为待编辑视频",
     "作为待延长视频",
+    "作为轨道片段",
 )
+IMAGE_REFERENCE_PURPOSES = {
+    "锁定人物外貌",
+    "参考服装造型",
+    "参考产品或道具",
+    "参考场景构图",
+    "参考画面风格",
+    "参考动作表演",
+    "参考光线色彩",
+}
+VIDEO_REFERENCE_PURPOSES = IMAGE_REFERENCE_PURPOSES | {"参考镜头运动"}
+
+
+def available_asset_purposes(
+    target: str,
+    mode: Mode | SeedanceMode,
+    kind: str,
+    index: int,
+    is_first_of_kind: bool = True,
+) -> tuple[str, ...]:
+    """Return only purposes relevant to the selected mode and media item."""
+    available = set(IMAGE_REFERENCE_PURPOSES if kind == "image" else VIDEO_REFERENCE_PURPOSES)
+    if target == "MiniMax H3":
+        if kind == "image" and mode is Mode.I2VA:
+            available.add("作为起始画面")
+        elif kind == "image" and mode is Mode.FL2VA:
+            available.add("作为起始画面" if index == 0 else "作为结束画面")
+        elif kind == "image" and mode is Mode.L2VA:
+            available.add("作为结束画面")
+    else:
+        if mode is SeedanceMode.AUTO:
+            if kind == "image":
+                available.update(("作为起始画面", "作为结束画面"))
+            else:
+                available.update(("作为待编辑视频", "作为待延长视频", "作为轨道片段"))
+        elif kind == "image" and mode is SeedanceMode.I2V:
+            available.add("作为起始画面")
+        elif kind == "image" and mode is SeedanceMode.FL_I2V:
+            available.add("作为起始画面" if index == 0 else "作为结束画面")
+        elif kind == "video" and mode in {SeedanceMode.VIDEO_EDIT, SeedanceMode.COMBINED} and is_first_of_kind:
+            available.add("作为待编辑视频")
+        elif kind == "video" and mode is SeedanceMode.VIDEO_EXTEND and is_first_of_kind:
+            available.add("作为待延长视频")
+        elif kind == "video" and mode is SeedanceMode.TRACK_FILL:
+            available.add("作为轨道片段")
+    return tuple(purpose for purpose in PURPOSE_OPTIONS if purpose in available)
 
 
 class PromptStudio(tk.Tk):
@@ -80,7 +126,7 @@ class PromptStudio(tk.Tk):
         self.model = tk.StringVar(value=settings.get("model", ""))
         self.output_language = tk.StringVar(value="中文")
         self.complexity = tk.StringVar(value="AUTO")
-        self.reference_syntax = tk.StringVar(value="火山官方（@图片N）")
+        self.reference_syntax = tk.StringVar(value="火山官方中文（@图片1 / @视频1）")
         self.subtitle_policy = tk.StringVar(value="AUTO")
         self.stability = tk.StringVar(value="AUTO")
         self.status = tk.StringVar(value="就绪")
@@ -193,13 +239,13 @@ class PromptStudio(tk.Tk):
 
         self.seedance_controls_2 = ttk.Frame(left, style="Card.TFrame")
         self.seedance_controls_2.grid(row=6, column=0, sticky="ew", pady=(8, 0))
-        ttk.Label(self.seedance_controls_2, text="引用语法", style="Card.TLabel").pack(side="left")
+        ttk.Label(self.seedance_controls_2, text="素材编号格式", style="Card.TLabel").pack(side="left")
         ttk.Combobox(
             self.seedance_controls_2,
             state="readonly",
-            width=24,
+            width=34,
             textvariable=self.reference_syntax,
-            values=("火山官方（@图片N）", "Seedance.nz（@Image N）"),
+            values=("火山官方中文（@图片1 / @视频1）", "Seedance.nz 英文（@Image 1 / @Video 1）"),
         ).pack(side="left", padx=(5, 14))
         ttk.Label(self.seedance_controls_2, text="稳定性", style="Card.TLabel").pack(side="left")
         ttk.Combobox(self.seedance_controls_2, state="readonly", width=8, textvariable=self.stability, values=("AUTO", "精简", "强约束")).pack(side="left", padx=5)
@@ -236,16 +282,15 @@ class PromptStudio(tk.Tk):
         purpose_box.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(7, 0))
         for column in range(4):
             purpose_box.columnconfigure(column, weight=1)
-        self.purpose_checks: list[ttk.Checkbutton] = []
-        for index, purpose in enumerate(PURPOSE_OPTIONS):
+        self.purpose_checks: dict[str, ttk.Checkbutton] = {}
+        for purpose in PURPOSE_OPTIONS:
             check = ttk.Checkbutton(
                 purpose_box,
                 text=purpose,
                 variable=self.purpose_vars[purpose],
                 command=self._save_asset_purposes,
             )
-            check.grid(row=index // 4, column=index % 4, sticky="w", padx=(0, 8), pady=2)
-            self.purpose_checks.append(check)
+            self.purpose_checks[purpose] = check
 
         self.custom_purpose_check = ttk.Checkbutton(
             purpose_box,
@@ -253,12 +298,16 @@ class PromptStudio(tk.Tk):
             variable=self.custom_purpose_enabled,
             command=self._toggle_custom_purpose,
         )
-        self.custom_purpose_check.grid(row=3, column=0, sticky="w", pady=(5, 0))
         self.custom_purpose_entry = ttk.Entry(purpose_box, textvariable=self.custom_purpose_editor, state="disabled")
-        self.custom_purpose_entry.grid(row=3, column=1, columnspan=3, sticky="ew", padx=(6, 0), pady=(5, 0))
         self.custom_purpose_entry.bind("<Return>", self._save_asset_purposes)
         self.custom_purpose_entry.bind("<FocusOut>", self._save_asset_purposes)
         self.custom_purpose_entry.bind("<KeyRelease>", self._save_asset_purposes)
+        self.purpose_hint = ttk.Label(
+            purpose_box,
+            text="请先在上方素材表格中选择一项。",
+            foreground=COLORS["muted"],
+        )
+        self._layout_purpose_controls(None)
         self._set_purpose_controls_enabled(False)
 
         self.output_title = ttk.Label(right, text="4. MiniMax H3 规范提示词", style="Card.TLabel", font=("Segoe UI Semibold", 12))
@@ -340,7 +389,7 @@ class PromptStudio(tk.Tk):
                 SeedanceMode.COMBINED: "第一个视频是编辑目标，其余素材提供参考",
             }[mode]
             self.mode_help.configure(text=f"{SEEDANCE_TITLES[mode]}：{requirements}")
-            self.reference_syntax.set("火山官方（@图片N）" if self.output_language.get() == "中文" else "Seedance.nz（@Image N）")
+            self.reference_syntax.set("火山官方中文（@图片1 / @视频1）" if self.output_language.get() == "中文" else "Seedance.nz 英文（@Image 1 / @Video 1）")
             self.assets.clear()
             self.asset_notes.clear()
             self.asset_purposes.clear()
@@ -399,10 +448,15 @@ class PromptStudio(tk.Tk):
             return {"作为起始画面"}
         if mode is SeedanceMode.FL_I2V:
             return {"作为起始画面"} if index == 0 else {"作为结束画面"} if index == 1 else set()
-        if mode in {SeedanceMode.VIDEO_EDIT, SeedanceMode.COMBINED} and index == 0:
+        is_first_video = media_kind(self.assets[index]) == "video" and not any(
+            media_kind(path) == "video" for path in self.assets[:index]
+        )
+        if mode in {SeedanceMode.VIDEO_EDIT, SeedanceMode.COMBINED} and is_first_video:
             return {"作为待编辑视频"}
-        if mode is SeedanceMode.VIDEO_EXTEND and index == 0:
+        if mode is SeedanceMode.VIDEO_EXTEND and is_first_video:
             return {"作为待延长视频"}
+        if mode is SeedanceMode.TRACK_FILL:
+            return {"作为轨道片段"}
         return set()
 
     def _remove_asset(self) -> None:
@@ -468,7 +522,7 @@ class PromptStudio(tk.Tk):
 
     def _set_purpose_controls_enabled(self, enabled: bool) -> None:
         state = "normal" if enabled else "disabled"
-        for check in self.purpose_checks:
+        for check in self.purpose_checks.values():
             check.configure(state=state)
         self.custom_purpose_check.configure(state=state)
         custom_state = "normal" if enabled and self.custom_purpose_enabled.get() else "disabled"
@@ -479,6 +533,7 @@ class PromptStudio(tk.Tk):
             variable.set(False)
         self.custom_purpose_enabled.set(False)
         self.custom_purpose_editor.set("")
+        self._layout_purpose_controls(None)
         self._set_purpose_controls_enabled(False)
 
     def _load_purpose_editor(self, path: Path) -> None:
@@ -489,7 +544,38 @@ class PromptStudio(tk.Tk):
         custom_note = self.asset_custom_notes.get(key, "")
         self.custom_purpose_editor.set(custom_note)
         self.custom_purpose_enabled.set(bool(custom_note))
+        self._layout_purpose_controls(path)
         self._set_purpose_controls_enabled(True)
+
+    def _layout_purpose_controls(self, path: Path | None) -> None:
+        for check in self.purpose_checks.values():
+            check.grid_remove()
+        self.custom_purpose_check.grid_remove()
+        self.custom_purpose_entry.grid_remove()
+        self.purpose_hint.grid_remove()
+        if path is None:
+            self.purpose_hint.configure(text="请先在上方素材表格中选择一项。")
+            self.purpose_hint.grid(row=0, column=0, columnspan=4, sticky="w", pady=2)
+            return
+        try:
+            index = self.assets.index(path)
+            kind = media_kind(path)
+        except (ValueError, IndexError):
+            return
+        mode = self._selected_mode() if self.target.get() == "MiniMax H3" else self._selected_seedance_mode()
+        is_first_of_kind = not any(media_kind(previous) == kind for previous in self.assets[:index])
+        visible = available_asset_purposes(self.target.get(), mode, kind, index, is_first_of_kind)
+        for position, purpose in enumerate(visible):
+            self.purpose_checks[purpose].grid(
+                row=position // 4,
+                column=position % 4,
+                sticky="w",
+                padx=(0, 8),
+                pady=2,
+            )
+        custom_row = (len(visible) + 3) // 4
+        self.custom_purpose_check.grid(row=custom_row, column=0, sticky="w", pady=(5, 0))
+        self.custom_purpose_entry.grid(row=custom_row, column=1, columnspan=3, sticky="ew", padx=(6, 0), pady=(5, 0))
 
     def _refresh_assets(self, select_path: Path | None = None) -> None:
         self._refreshing_assets = True

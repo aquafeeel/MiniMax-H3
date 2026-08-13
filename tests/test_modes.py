@@ -2,12 +2,25 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
+from h3_prompt_optimizer.app import available_asset_purposes
 from h3_prompt_optimizer.modes import MODE_LABELS, Mode, validate_inputs
+from h3_prompt_optimizer.seedance import SeedanceMode
 
 
 class ModeValidationTests(TestCase):
     def test_i2va_uses_image_to_video_label(self):
         self.assertEqual(MODE_LABELS[Mode.I2VA], "图生视频")
+
+    def test_image_to_video_shows_only_relevant_structural_role(self):
+        purposes = available_asset_purposes("MiniMax H3", Mode.I2VA, "image", 0)
+        self.assertIn("作为起始画面", purposes)
+        self.assertNotIn("作为结束画面", purposes)
+        self.assertNotIn("作为待编辑视频", purposes)
+
+    def test_seedance_track_fill_exposes_track_role_for_video(self):
+        purposes = available_asset_purposes("Seedance 2.0", SeedanceMode.TRACK_FILL, "video", 1)
+        self.assertIn("作为轨道片段", purposes)
+        self.assertNotIn("作为起始画面", purposes)
 
     def test_t2va_accepts_no_assets(self):
         self.assertEqual(validate_inputs(Mode.T2VA, 6, []), [])
