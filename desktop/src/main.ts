@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import started from 'electron-squirrel-startup';
 import type { AppSettings, HistoryRecord, MediaAsset, OptimizeRequest, Provider } from './shared/contracts';
-import { buildPrompts, validateOutput } from './shared/prompt-engine';
+import { buildPrompts, reorderFields, validateOutput } from './shared/prompt-engine';
 import { validateRequest } from './shared/modes';
 
 if (started) app.quit();
@@ -13,6 +13,9 @@ const IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bm
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.avi', '.mov', '.mkv']);
 const defaults: AppSettings = { provider: 'seedance', baseUrl: '', model: '', rememberApiKey: false };
 
+interface StoredSettings { provider?: string; base_url?: string; baseUrl?: string; model?: string; remember_api_key?: boolean; rememberApiKey?: boolean }
+interface StoredHistory { record_id?: string; recordId?: string; created_at?: string; createdAt?: string; target?: string; mode?: string; description?: string; prompt?: string; duration?: string; aspect_ratio?: string; aspectRatio?: string }
+
 function dataPath(file: string) { return path.join(app.getPath('appData'), 'MiniMaxH3PromptStudio', file); }
 async function readJson<T>(file: string, fallback: T): Promise<T> {
   try { return JSON.parse(await fs.readFile(dataPath(file), 'utf8')) as T; } catch { return fallback; }
@@ -20,6 +23,23 @@ async function readJson<T>(file: string, fallback: T): Promise<T> {
 async function writeJson(file: string, value: unknown) {
   const target = dataPath(file); await fs.mkdir(path.dirname(target), { recursive: true });
   await fs.writeFile(`${target}.tmp`, JSON.stringify(value, null, 2), 'utf8'); await fs.rename(`${target}.tmp`, target);
+}
+async function loadSettings(): Promise<AppSettings> {
+  const raw = await readJson<StoredSettings>('config.json', {});
+  const provider = raw.provider === 'workshop' || raw.provider === 'openai' ? raw.provider : raw.provider === 'seedance' ? 'seedance' : defaults.provider;
+  return { provider, baseUrl: raw.baseUrl ?? raw.base_url ?? '', model: raw.model ?? '', rememberApiKey: Boolean(raw.rememberApiKey ?? raw.remember_api_key) };
+}
+function normalizeHistory(raw: StoredHistory[]): HistoryRecord[] {
+  return raw.flatMap((item) => {
+    const target = item.target === 'MiniMax H3' || item.target === 'Seedance 2.0' ? item.target : null;
+    const recordId = item.recordId ?? item.record_id; const createdAt = item.createdAt ?? item.created_at;
+    if (!recordId || !createdAt || !target || !item.mode || !item.description || !item.prompt) return [];
+    return [{ recordId, createdAt, target, mode: item.mode, description: item.description, prompt: item.prompt, duration: item.duration ?? '', aspectRatio: item.aspectRatio ?? item.aspect_ratio ?? '' }];
+  });
+}
+async function loadHistory(): Promise<HistoryRecord[]> { return normalizeHistory(await readJson<StoredHistory[]>('history.json', [])); }
+function serializeHistory(records: HistoryRecord[]): StoredHistory[] {
+  return records.map((record) => ({ record_id: record.recordId, created_at: record.createdAt, target: record.target, mode: record.mode, description: record.description, prompt: record.prompt, duration: record.duration, aspect_ratio: record.aspectRatio }));
 }
 function credentialFile(provider: Provider) { return dataPath(`credential-${provider}.bin`); }
 async function loadApiKey(provider: Provider): Promise<string> {
@@ -89,19 +109,20 @@ async function optimize(request: OptimizeRequest) {
   const body = await response.json() as { choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }> };
   const raw = body.choices?.[0]?.message?.content; const prompt = typeof raw === 'string' ? raw : raw?.map((item) => item.text || '').join('');
   if (!prompt?.trim()) throw new Error('提示词模型未返回可用文本。');
-  const cleaned = prompt.replace(/^```[^\n]*\n|\n```$/g, '').trim();
-  const history = await readJson<HistoryRecord[]>('history.json', []);
+  const stripped = prompt.replace(/^```[^\n]*\n|\n```$/g, '').trim();
+  const cleaned = request.target === 'MiniMax H3' ? reorderFields(request.mode, stripped) : stripped;
+  const history = await loadHistory();
   history.push({ recordId: crypto.randomUUID().replace(/-/g, ''), createdAt: new Date().toISOString(), target: request.target, mode: request.mode, description: request.description.trim(), prompt: cleaned, duration: request.duration ? String(request.duration) : 'AUTO', aspectRatio: request.aspectRatio });
-  await writeJson('history.json', history.slice(-1000)); return { prompt: cleaned, warnings: validateOutput(request, cleaned) };
+  await writeJson('history.json', serializeHistory(history.slice(-1000))); return { prompt: cleaned, warnings: validateOutput(request, cleaned) };
 }
 
 function registerIpc() {
   ipcMain.handle('media:select', async () => { const result = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'], filters: [{ name: '图片和视频', extensions: [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS].map((x) => x.slice(1)) }] }); return result.canceled ? [] : Promise.all(result.filePaths.map(toAsset)); });
   ipcMain.handle('prompt:optimize', (_event, request: OptimizeRequest) => optimize(request));
-  ipcMain.handle('settings:load', () => readJson<AppSettings>('config.json', defaults));
-  ipcMain.handle('settings:save', async (_event, settings: AppSettings, apiKey: string) => { await writeJson('config.json', settings); await saveApiKey(settings.provider, settings.rememberApiKey ? apiKey : ''); });
+  ipcMain.handle('settings:load', () => loadSettings());
+  ipcMain.handle('settings:save', async (_event, settings: AppSettings, apiKey: string) => { await writeJson('config.json', { provider: settings.provider, base_url: settings.baseUrl, model: settings.model, remember_api_key: settings.rememberApiKey }); await saveApiKey(settings.provider, settings.rememberApiKey ? apiKey : ''); });
   ipcMain.handle('credential:load', (_event, provider: Provider) => loadApiKey(provider));
-  ipcMain.handle('history:list', async () => (await readJson<HistoryRecord[]>('history.json', [])).reverse());
+  ipcMain.handle('history:list', async () => (await loadHistory()).reverse());
   ipcMain.handle('media:open', (_event, file: string) => shell.openPath(file));
   ipcMain.handle('prompt:save', async (_event, prompt: string) => { const result = await dialog.showSaveDialog({ defaultPath: 'video-prompt.txt', filters: [{ name: 'Text', extensions: ['txt'] }] }); if (result.canceled || !result.filePath) return false; await fs.writeFile(result.filePath, prompt, 'utf8'); return true; });
   ipcMain.handle('clipboard:write', (_event, value: string) => clipboard.writeText(value));
