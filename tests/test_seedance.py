@@ -17,7 +17,7 @@ class SeedancePromptTests(TestCase):
 
     def test_system_prompt_excludes_h3_protocol(self):
         prompt = build_seedance_system_prompt(
-            SeedanceMode.FL_I2V, "balanced", 2, "中文", "复杂", "seedance_cn", "AUTO", "AUTO"
+            SeedanceMode.FL_I2V, "balanced", 2, "中文", "复杂", "AUTO", "AUTO"
         )
         self.assertIn("Seedance 2.0", prompt)
         self.assertIn("Never use H3", prompt)
@@ -28,9 +28,10 @@ class SeedancePromptTests(TestCase):
             path = Path(directory) / "first.png"
             path.write_bytes(b"fixture")
             prompt = build_seedance_user_prompt(
-                SeedanceMode.I2V, "让人物挥手", 6, "9:16", [path], {}, "seedance_cn"
+                SeedanceMode.I2V, "让人物挥手", 6, "9:16", [path], {}
             )
             self.assertIn("@图片1", prompt)
+            self.assertNotIn("@Image 1", prompt)
             self.assertNotIn("<Picture 1>", prompt)
 
     def test_video_edit_requires_video(self):

@@ -15,12 +15,9 @@ def data_url(path: Path) -> str:
 def media_label(kind: str, number: int, style: str = "h3") -> str:
     names = {
         "h3": {"image": "Picture", "video": "Video"},
-        "seedance_en": {"image": "Image", "video": "Video"},
-        "seedance_cn": {"image": "图片", "video": "视频"},
+        "seedance": {"image": "图片", "video": "视频"},
     }
-    if style == "seedance_en":
-        return f"@{names[style][kind]} {number}"
-    if style == "seedance_cn":
+    if style == "seedance":
         return f"@{names[style][kind]}{number}"
     return f"<{names['h3'][kind]} {number}>"
 
@@ -54,13 +51,13 @@ def build_asset_manifest(paths: list[Path], notes: dict[str, str]) -> str:
     return "\n".join(lines)
 
 
-def build_seedance_manifest(paths: list[Path], notes: dict[str, str], syntax: str) -> str:
+def build_seedance_manifest(paths: list[Path], notes: dict[str, str]) -> str:
     counters = {"image": 0, "video": 0}
     lines = ["CONNECTED MEDIA MANIFEST:"]
     for path in paths:
         kind = media_kind(path)
         counters[kind] += 1
-        label = media_label(kind, counters[kind], syntax)
+        label = media_label(kind, counters[kind], "seedance")
         note = notes.get(str(path), "").strip() or "No explicit role; infer conservatively from observable content."
         lines.append(f"- {label}: {path.name}; attached to the multimodal request; role: {note}")
     return "\n".join(lines)

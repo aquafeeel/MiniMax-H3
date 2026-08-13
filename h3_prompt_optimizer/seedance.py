@@ -110,7 +110,6 @@ def build_seedance_system_prompt(
     shot_count: int,
     output_language: str,
     complexity: str,
-    syntax: str,
     subtitle_policy: str,
     stability: str,
 ) -> str:
@@ -126,7 +125,7 @@ def build_seedance_system_prompt(
         "简单": "Return one compact natural-language paragraph unless fixed multiple shots require ordering.",
         "复杂": "Write a brief overall setup, ordered shots, then one compact style/quality/constraint sentence.",
     }[complexity]
-    syntax_rule = "Use @图片1/@视频1 labels without spaces." if syntax == "seedance_cn" else "Use @Image 1/@Video 1 labels with one space."
+    syntax_rule = "Use the official Seedance 2.0 asset labels exactly as @图片1, @图片2, @视频1, and @视频2, without spaces."
     subtitle_rule = {
         "AUTO": "Preserve explicit subtitle requests; otherwise do not invent subtitles.",
         "不要字幕": "Explicitly require no subtitles or generated text unless a hard user constraint conflicts.",
@@ -148,11 +147,10 @@ def build_seedance_user_prompt(
     aspect_ratio: str,
     files: list[Path],
     notes: dict[str, str],
-    syntax: str,
     constraints: str = "",
 ) -> str:
     duration_text = "AUTO (choose a feasible 4–15 seconds)" if duration == 0 else f"{duration} seconds total"
-    manifest = build_seedance_manifest(files, notes, syntax) if files else "CONNECTED MEDIA MANIFEST: none"
+    manifest = build_seedance_manifest(files, notes) if files else "CONNECTED MEDIA MANIFEST: none"
     return f"""Selected Seedance 2.0 task: {mode.value} — {SEEDANCE_TITLES[mode]}
 Target duration: {duration_text}
 Aspect ratio: {aspect_ratio}

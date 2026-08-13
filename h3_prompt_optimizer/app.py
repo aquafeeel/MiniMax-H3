@@ -126,7 +126,6 @@ class PromptStudio(tk.Tk):
         self.model = tk.StringVar(value=settings.get("model", ""))
         self.output_language = tk.StringVar(value="中文")
         self.complexity = tk.StringVar(value="AUTO")
-        self.reference_syntax = tk.StringVar(value="火山官方中文（@图片1 / @视频1）")
         self.subtitle_policy = tk.StringVar(value="AUTO")
         self.stability = tk.StringVar(value="AUTO")
         self.status = tk.StringVar(value="就绪")
@@ -239,16 +238,14 @@ class PromptStudio(tk.Tk):
 
         self.seedance_controls_2 = ttk.Frame(left, style="Card.TFrame")
         self.seedance_controls_2.grid(row=6, column=0, sticky="ew", pady=(8, 0))
-        ttk.Label(self.seedance_controls_2, text="素材编号格式", style="Card.TLabel").pack(side="left")
-        ttk.Combobox(
-            self.seedance_controls_2,
-            state="readonly",
-            width=34,
-            textvariable=self.reference_syntax,
-            values=("火山官方中文（@图片1 / @视频1）", "Seedance.nz 英文（@Image 1 / @Video 1）"),
-        ).pack(side="left", padx=(5, 14))
         ttk.Label(self.seedance_controls_2, text="稳定性", style="Card.TLabel").pack(side="left")
         ttk.Combobox(self.seedance_controls_2, state="readonly", width=8, textvariable=self.stability, values=("AUTO", "精简", "强约束")).pack(side="left", padx=5)
+        ttk.Label(
+            self.seedance_controls_2,
+            text="素材固定使用官方编号：@图片1 / @视频1",
+            style="Card.TLabel",
+            foreground=COLORS["muted"],
+        ).pack(side="left", padx=(16, 0))
 
         ttk.Label(left, text="2. 用口语描述你想要的视频", style="Card.TLabel", font=("Segoe UI Semibold", 12)).grid(row=7, column=0, sticky="w", pady=(16, 7))
         self.description = tk.Text(left, height=9, wrap="word", relief="solid", borderwidth=1, font=("Segoe UI", 10), undo=True)
@@ -389,7 +386,6 @@ class PromptStudio(tk.Tk):
                 SeedanceMode.COMBINED: "第一个视频是编辑目标，其余素材提供参考",
             }[mode]
             self.mode_help.configure(text=f"{SEEDANCE_TITLES[mode]}：{requirements}")
-            self.reference_syntax.set("火山官方中文（@图片1 / @视频1）" if self.output_language.get() == "中文" else "Seedance.nz 英文（@Image 1 / @Video 1）")
             self.assets.clear()
             self.asset_notes.clear()
             self.asset_purposes.clear()
@@ -640,13 +636,12 @@ class PromptStudio(tk.Tk):
         else:
             system_prompt = build_seedance_system_prompt(
                 mode, rewrite_mode, shot_count, self.output_language.get(), self.complexity.get(),
-                self._seedance_syntax_key(), self.subtitle_policy.get(), self.stability.get(),
+                self.subtitle_policy.get(), self.stability.get(),
             )
             user_prompt = build_seedance_user_prompt(
                 mode, description, duration, self.aspect.get(), self.assets, self.asset_notes,
-                self._seedance_syntax_key(),
             )
-            label_style = self._seedance_syntax_key()
+            label_style = "seedance"
         self.generate_button.configure(state="disabled")
         self.status.set("正在理解描述和参考素材……")
         threading.Thread(
@@ -713,9 +708,6 @@ class PromptStudio(tk.Tk):
     def _save_settings(self) -> None:
         save_settings(self.provider.get(), self.base_url.get().strip(), self.model.get().strip())
         self.status.set("非敏感设置已保存；API Key 未写入磁盘")
-
-    def _seedance_syntax_key(self) -> str:
-        return "seedance_cn" if self.reference_syntax.get().startswith("火山官方") else "seedance_en"
 
     def _on_provider_changed(self) -> None:
         provider = self.provider.get()
