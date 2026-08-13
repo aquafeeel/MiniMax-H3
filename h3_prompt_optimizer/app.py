@@ -6,7 +6,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from PIL import ImageTk
+from PIL import Image, ImageTk
 
 from .client import (
     APIError,
@@ -28,6 +28,7 @@ from .seedance import (
     build_seedance_user_prompt,
     validate_seedance_inputs,
 )
+from .skill_loader import resource_path
 from .validator import reorder_fields, validate_output
 
 
@@ -157,6 +158,8 @@ class PromptStudio(tk.Tk):
         self._history_window: tk.Toplevel | None = None
         self._history_items: dict[str, str] = {}
         self._loaded_key_provider = ""
+        self._contact_window: tk.Toplevel | None = None
+        self._contact_qr_image: ImageTk.PhotoImage | None = None
 
         self._configure_styles()
         self._build_ui()
@@ -221,13 +224,27 @@ class PromptStudio(tk.Tk):
         ).pack(anchor="w")
         header_actions = tk.Frame(header, background=COLORS["nav"])
         header_actions.pack(side="right", fill="y", padx=26)
+        contact = tk.Label(
+            header_actions,
+            text="联系作者",
+            background=COLORS["nav"],
+            foreground="#c9c6ff",
+            activebackground=COLORS["nav"],
+            activeforeground="white",
+            cursor="hand2",
+            font=("Segoe UI Semibold", 10, "underline"),
+            padx=4,
+            pady=4,
+        )
+        contact.pack(side="right")
+        contact.bind("<Button-1>", lambda _event: self._open_contact_window())
         tk.Label(
             header_actions,
-            text="作者：大师兄  ·  微信：1921515",
+            text="作者：大师兄  ·",
             background=COLORS["nav"],
             foreground=COLORS["nav_muted"],
             font=("Segoe UI", 10),
-        ).pack(side="right", padx=(18, 0))
+        ).pack(side="right", padx=(18, 4))
         ttk.Button(
             header_actions,
             text="查看历史记录",
@@ -252,6 +269,58 @@ class PromptStudio(tk.Tk):
         ttk.Label(footer, textvariable=self.status, style="Muted.TLabel").pack(side="left")
         self.footer_spec = ttk.Label(footer, text="MiniMax H3：4–15 秒 · 24 FPS · 原生立体声音频", style="Muted.TLabel")
         self.footer_spec.pack(side="right")
+
+    def _open_contact_window(self) -> None:
+        if self._contact_window is not None and self._contact_window.winfo_exists():
+            self._contact_window.deiconify()
+            self._contact_window.lift()
+            self._contact_window.focus_force()
+            return
+
+        window = tk.Toplevel(self)
+        self._contact_window = window
+        window.title("联系作者")
+        window.geometry("520x680")
+        window.resizable(False, False)
+        window.configure(bg=COLORS["bg"])
+        window.transient(self)
+        window.attributes("-topmost", True)
+        window.protocol("WM_DELETE_WINDOW", self._close_contact_window)
+
+        shell = ttk.Frame(window, style="Card.TFrame", padding=24)
+        shell.pack(fill="both", expand=True, padx=18, pady=18)
+        ttk.Label(shell, text="联系作者", style="CardTitle.TLabel").pack()
+        ttk.Label(shell, text="打开微信扫一扫，添加大师兄为好友", style="CardMuted.TLabel").pack(pady=(4, 16))
+
+        try:
+            with resource_path("author-wechat.jpg").open("rb") as stream:
+                image = Image.open(stream).convert("RGB")
+                image.thumbnail((440, 510), Image.Resampling.LANCZOS)
+                self._contact_qr_image = ImageTk.PhotoImage(image)
+        except OSError as exc:
+            self._close_contact_window()
+            messagebox.showerror("无法显示二维码", str(exc))
+            return
+
+        qr_frame = tk.Frame(shell, background="white", highlightthickness=1, highlightbackground=COLORS["line"])
+        qr_frame.pack(pady=(0, 16))
+        tk.Label(qr_frame, image=self._contact_qr_image, background="white").pack(padx=8, pady=8)
+        ttk.Button(shell, text="关闭", style="Secondary.TButton", command=self._close_contact_window).pack()
+
+        window.update_idletasks()
+        if self.winfo_viewable() and self.winfo_width() > 1:
+            x = self.winfo_rootx() + (self.winfo_width() - window.winfo_width()) // 2
+            y = self.winfo_rooty() + (self.winfo_height() - window.winfo_height()) // 2
+        else:
+            x = (window.winfo_screenwidth() - window.winfo_width()) // 2
+            y = (window.winfo_screenheight() - window.winfo_height()) // 2
+        window.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+    def _close_contact_window(self) -> None:
+        if self._contact_window is not None:
+            self._contact_window.destroy()
+            self._contact_window = None
+        self._contact_qr_image = None
 
     def _build_create_tab(self) -> None:
         self.create_tab.columnconfigure(0, weight=1)
