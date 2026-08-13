@@ -3,6 +3,8 @@ from __future__ import annotations
 import queue
 import threading
 import tkinter as tk
+import ctypes
+import os
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -78,6 +80,18 @@ IMAGE_REFERENCE_PURPOSES = {
 VIDEO_REFERENCE_PURPOSES = IMAGE_REFERENCE_PURPOSES | {"参考镜头运动"}
 
 
+def enable_high_dpi_support() -> None:
+    if os.name != "nt":
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except (AttributeError, OSError):
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except (AttributeError, OSError):
+            pass
+
+
 def available_asset_purposes(
     target: str,
     mode: Mode | SeedanceMode,
@@ -116,9 +130,8 @@ def available_asset_purposes(
 class PromptStudio(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("AI邪修视频提示词优化器")
-        self.geometry("1380x900")
-        self.minsize(1120, 760)
+        self.title("AI邪修视频提示词优化器（尹晨俱乐部会员专用版）")
+        self._configure_adaptive_window()
         self.configure(bg=COLORS["bg"])
 
         settings = load_settings()
@@ -160,11 +173,21 @@ class PromptStudio(tk.Tk):
         self._loaded_key_provider = ""
         self._contact_window: tk.Toplevel | None = None
         self._contact_qr_image: ImageTk.PhotoImage | None = None
+        self.connection_status = tk.StringVar(value="尚未测试连接")
+        self._testing_connection = False
 
         self._configure_styles()
         self._build_ui()
         self._on_target_changed()
         self.after(120, self._poll_result)
+
+    def _configure_adaptive_window(self) -> None:
+        screen_width = self.winfo_screenwidth()
+        screen_height = self.winfo_screenheight()
+        width = min(screen_width, min(1600, max(960, int(screen_width * 0.92))))
+        height = min(screen_height, min(1000, max(680, int(screen_height * 0.88))))
+        self.geometry(f"{width}x{height}+{max(0, (screen_width - width) // 2)}+{max(0, (screen_height - height) // 2)}")
+        self.minsize(min(1040, screen_width), min(700, screen_height))
 
     def _configure_styles(self) -> None:
         style = ttk.Style(self)
@@ -210,7 +233,7 @@ class PromptStudio(tk.Tk):
         brand.pack(side="left", fill="y", padx=28)
         tk.Label(
             brand,
-            text="AI邪修视频提示词优化器",
+            text="AI邪修视频提示词优化器（尹晨俱乐部会员专用版）",
             background=COLORS["nav"],
             foreground="white",
             font=("Segoe UI Semibold", 26),
@@ -541,8 +564,9 @@ class PromptStudio(tk.Tk):
         ttk.Label(card, text="模型连接设置", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
         ttk.Label(
             card,
-            text="选择负责理解文字、图片和视频的视觉模型服务。这里不会调用视频生成接口。",
+            text="推荐使用 gemini-3.5-flash。必须接入能够识别图片和视频的多模态视觉模型；这里不会调用视频生成接口。",
             style="CardMuted.TLabel",
+            foreground=COLORS["warning"],
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(3, 20))
         ttk.Label(card, text="接口类型", style="Card.TLabel").grid(row=2, column=0, sticky="w", pady=9)
         ttk.Label(
@@ -567,6 +591,8 @@ class PromptStudio(tk.Tk):
         ttk.Label(card, text="视觉模型 ID", style="Card.TLabel").grid(row=5, column=0, sticky="w", pady=9)
         self.model_entry = ttk.Entry(card, textvariable=self.model)
         self.model_entry.grid(row=5, column=1, sticky="ew", padx=(18, 0), pady=9)
+        if not self.model.get():
+            self.model.set("gemini-3.5-flash")
         self.provider_help = ttk.Label(
             card,
             style="CardMuted.TLabel",
@@ -576,8 +602,12 @@ class PromptStudio(tk.Tk):
         self.provider_help.grid(row=6, column=0, columnspan=2, sticky="w", pady=(14, 20))
         action_row = ttk.Frame(card, style="Card.TFrame")
         action_row.grid(row=7, column=0, columnspan=2, sticky="ew")
-        ttk.Label(action_row, text="API Key 可安全保存到系统凭据库。", style="CardMuted.TLabel").pack(side="left")
+        ttk.Label(action_row, textvariable=self.connection_status, style="CardMuted.TLabel").pack(side="left")
         ttk.Button(action_row, text="保存连接设置", style="Accent.TButton", command=self._save_settings).pack(side="right")
+        self.test_connection_button = ttk.Button(
+            action_row, text="测试连接", style="Secondary.TButton", command=self._test_connection
+        )
+        self.test_connection_button.pack(side="right", padx=(0, 10))
         self._on_provider_changed()
         self._load_saved_api_key()
 
@@ -997,6 +1027,23 @@ class PromptStudio(tk.Tk):
         except queue.Empty:
             self.after(120, self._poll_result)
             return
+        if kind.startswith("connection_"):
+            self._testing_connection = False
+            self.test_connection_button.configure(state="normal", text="测试连接")
+            if kind == "connection_success":
+                self.connection_status.set("✓ 连接正常，图片多模态测试已通过")
+                self.status.set("API 连通测试成功")
+                messagebox.showinfo(
+                    "连接测试成功",
+                    "API 地址、API Key、模型 ID 和 OpenAI 兼容返回格式均正常，图片多模态请求已通过。\n\n"
+                    "视频理解能力仍需确认所选模型及接口服务明确支持 video_url 输入。",
+                )
+            else:
+                self.connection_status.set("连接测试失败，请检查配置")
+                self.status.set("API 连通测试失败")
+                messagebox.showerror("连接测试失败", str(payload))
+            self.after(120, self._poll_result)
+            return
         self.generate_button.configure(state="normal")
         self._hide_generation_progress()
         if kind == "success":
@@ -1275,8 +1322,37 @@ class PromptStudio(tk.Tk):
             return
         if self.remember_api_key.get():
             self.status.set("设置已保存；API Key 已安全存入系统凭据库")
+            detail = "连接设置已保存。\n\nAPI Key 已安全存入系统凭据库，下次启动会自动读取。"
         else:
             self.status.set("设置已保存；API Key 不会在下次启动时保留")
+            detail = "连接设置已保存。\n\n当前未保存 API Key，下次启动需要重新填写。"
+        self.connection_status.set("✓ 连接设置已保存")
+        messagebox.showinfo("保存成功", detail)
+
+    def _test_connection(self) -> None:
+        if self._testing_connection:
+            return
+        config = ProviderConfig(self.provider.get(), self.api_key.get(), self.base_url.get(), self.model.get(), timeout=45)
+        try:
+            _ = config.endpoint
+            _ = config.resolved_model
+            if not config.resolved_key:
+                raise APIError("请先填写 API Key。")
+        except APIError as exc:
+            messagebox.showerror("无法测试连接", str(exc))
+            return
+        self._testing_connection = True
+        self.test_connection_button.configure(state="disabled", text="测试中…")
+        self.connection_status.set("正在连接并验证图片多模态能力…")
+        self.status.set("正在测试提示词模型连接……")
+        threading.Thread(target=self._run_connection_test, args=(config,), daemon=True).start()
+
+    def _run_connection_test(self, config: ProviderConfig) -> None:
+        try:
+            reply = PromptLLMClient(config).test_connection()
+            self._result_queue.put(("connection_success", reply))
+        except (APIError, OSError, ValueError) as exc:
+            self._result_queue.put(("connection_error", str(exc)))
 
     def _load_saved_api_key(self) -> None:
         provider = self.provider.get()
@@ -1311,6 +1387,7 @@ class PromptStudio(tk.Tk):
 
 
 def main() -> None:
+    enable_high_dpi_support()
     app = PromptStudio()
     app.mainloop()
 

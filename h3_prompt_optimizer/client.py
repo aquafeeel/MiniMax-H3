@@ -99,6 +99,37 @@ class PromptLLMClient:
             raise APIError("提示词模型未返回可用文本。")
         return _strip_markdown_fence(content.strip())
 
+    def test_connection(self) -> str:
+        """Verify endpoint, credentials, model and basic image multimodal support."""
+        key = self.config.resolved_key
+        if not key:
+            raise APIError("连通测试需要填写 API Key。")
+        transparent_pixel = (
+            "data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUB"
+            "AScY42YAAAAASUVORK5CYII="
+        )
+        payload = {
+            "model": self.config.resolved_model,
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "Inspect the attached image and reply only: OK"},
+                {"type": "image_url", "image_url": {"url": transparent_pixel}},
+            ]}],
+            "temperature": 0,
+            "max_tokens": 16,
+            "stream": False,
+        }
+        body = self._json_request(self.config.endpoint, key, payload)
+        try:
+            content = body["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise APIError("接口已响应，但返回格式不兼容：缺少 choices[0].message.content。") from exc
+        if isinstance(content, list):
+            content = "".join(str(item.get("text", "")) for item in content if isinstance(item, dict))
+        if not isinstance(content, str) or not content.strip():
+            raise APIError("接口已响应，但模型没有返回有效文本。")
+        return content.strip()
+
     def _content_parts(self, key: str, user_prompt: str, assets: list[Path], label_style: str) -> list[dict]:
         parts: list[dict] = [{"type": "text", "text": user_prompt}]
         counters = {"image": 0, "video": 0}

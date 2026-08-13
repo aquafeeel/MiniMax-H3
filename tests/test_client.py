@@ -1,4 +1,5 @@
 from unittest import TestCase
+from unittest.mock import patch
 
 from h3_prompt_optimizer.client import (
     APIError,
@@ -33,3 +34,13 @@ class ProviderConfigTests(TestCase):
         config = ProviderConfig(FASTAPI_PROVIDER, "key", "https://example.com/v1", "")
         with self.assertRaisesRegex(APIError, "视觉模型 ID"):
             _ = config.resolved_model
+
+    @patch("h3_prompt_optimizer.client.PromptLLMClient._json_request")
+    def test_connection_sends_image_multimodal_request(self, request):
+        request.return_value = {"choices": [{"message": {"content": "OK"}}]}
+        config = ProviderConfig(FASTAPI_PROVIDER, "key", "https://example.com/v1", "gemini-3.5-flash")
+        from h3_prompt_optimizer.client import PromptLLMClient
+        self.assertEqual(PromptLLMClient(config).test_connection(), "OK")
+        payload = request.call_args.args[2]
+        self.assertEqual(payload["model"], "gemini-3.5-flash")
+        self.assertEqual(payload["messages"][0]["content"][1]["type"], "image_url")
