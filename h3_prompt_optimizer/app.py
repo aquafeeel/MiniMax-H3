@@ -10,10 +10,7 @@ from PIL import ImageTk
 
 from .client import (
     APIError,
-    OPENAI_PROVIDER,
-    PROVIDERS,
-    SEEDANCE_PROVIDER,
-    WORKSHOP_PROVIDER,
+    FASTAPI_PROVIDER,
     PromptLLMClient,
     ProviderConfig,
 )
@@ -124,17 +121,18 @@ class PromptStudio(tk.Tk):
         self.configure(bg=COLORS["bg"])
 
         settings = load_settings()
+        legacy_provider = settings.get("provider", "") != FASTAPI_PROVIDER
         self.target = tk.StringVar(value="MiniMax H3")
         self.mode = tk.StringVar(value=MODE_LABELS[Mode.T2VA])
         self.duration = tk.StringVar(value="6")
         self.aspect = tk.StringVar(value="16:9")
         self.rewrite_mode = tk.StringVar(value="平衡优化")
         self.shot_count = tk.StringVar(value="AUTO")
-        self.provider = tk.StringVar(value=settings.get("provider", SEEDANCE_PROVIDER))
+        self.provider = tk.StringVar(value=FASTAPI_PROVIDER)
         self.api_key = tk.StringVar(value="")
         self.remember_api_key = tk.BooleanVar(value=bool(settings.get("remember_api_key", False)))
-        self.base_url = tk.StringVar(value=settings.get("base_url", ""))
-        self.model = tk.StringVar(value=settings.get("model", ""))
+        self.base_url = tk.StringVar(value="" if legacy_provider else settings.get("base_url", ""))
+        self.model = tk.StringVar(value="" if legacy_provider else settings.get("model", ""))
         self.output_language = tk.StringVar(value="中文")
         self.complexity = tk.StringVar(value="AUTO")
         self.subtitle_policy = tk.StringVar(value="AUTO")
@@ -169,36 +167,36 @@ class PromptStudio(tk.Tk):
         style = ttk.Style(self)
         if "clam" in style.theme_names():
             style.theme_use("clam")
-        style.configure(".", font=("Segoe UI", 10), background=COLORS["bg"], foreground=COLORS["ink"])
+        style.configure(".", font=("Segoe UI", 12), background=COLORS["bg"], foreground=COLORS["ink"])
         style.configure("TFrame", background=COLORS["bg"])
         style.configure("Card.TFrame", background=COLORS["card"])
         style.configure("Soft.TFrame", background=COLORS["card_soft"])
         style.configure("TLabel", background=COLORS["bg"], foreground=COLORS["ink"])
         style.configure("Card.TLabel", background=COLORS["card"], foreground=COLORS["ink"])
-        style.configure("Title.TLabel", background=COLORS["bg"], foreground=COLORS["ink"], font=("Segoe UI Semibold", 24))
-        style.configure("CardTitle.TLabel", background=COLORS["card"], foreground=COLORS["ink"], font=("Segoe UI Semibold", 13))
-        style.configure("Section.TLabel", background=COLORS["card"], foreground=COLORS["ink"], font=("Segoe UI Semibold", 11))
-        style.configure("Muted.TLabel", background=COLORS["bg"], foreground=COLORS["muted"], font=("Segoe UI", 10))
-        style.configure("CardMuted.TLabel", background=COLORS["card"], foreground=COLORS["muted"], font=("Segoe UI", 9))
-        style.configure("Accent.TButton", font=("Segoe UI Semibold", 10), foreground="white", background=COLORS["accent"], borderwidth=0, padding=(18, 11))
+        style.configure("Title.TLabel", background=COLORS["bg"], foreground=COLORS["ink"], font=("Segoe UI Semibold", 26))
+        style.configure("CardTitle.TLabel", background=COLORS["card"], foreground=COLORS["ink"], font=("Segoe UI Semibold", 15))
+        style.configure("Section.TLabel", background=COLORS["card"], foreground=COLORS["ink"], font=("Segoe UI Semibold", 13))
+        style.configure("Muted.TLabel", background=COLORS["bg"], foreground=COLORS["muted"], font=("Segoe UI", 11))
+        style.configure("CardMuted.TLabel", background=COLORS["card"], foreground=COLORS["muted"], font=("Segoe UI", 10))
+        style.configure("Accent.TButton", font=("Segoe UI Semibold", 12), foreground="white", background=COLORS["accent"], borderwidth=0, padding=(20, 13))
         style.map("Accent.TButton", background=[("active", COLORS["accent_hover"]), ("disabled", "#aaa7d7")])
-        style.configure("Secondary.TButton", background=COLORS["card"], foreground=COLORS["ink"], bordercolor=COLORS["line"], padding=(14, 9))
+        style.configure("Secondary.TButton", font=("Segoe UI", 11), background=COLORS["card"], foreground=COLORS["ink"], bordercolor=COLORS["line"], padding=(16, 11))
         style.map("Secondary.TButton", background=[("active", COLORS["card_soft"])])
-        style.configure("Danger.TButton", background=COLORS["card"], foreground=COLORS["danger"], bordercolor=COLORS["line"], padding=(12, 8))
+        style.configure("Danger.TButton", font=("Segoe UI", 11), background=COLORS["card"], foreground=COLORS["danger"], bordercolor=COLORS["line"], padding=(14, 10))
         style.map("Danger.TButton", background=[("active", "#fff1f0")])
         style.configure("TNotebook", background=COLORS["bg"], borderwidth=0, tabmargins=(0, 0, 0, 0))
-        style.configure("TNotebook.Tab", font=("Segoe UI Semibold", 10), padding=(18, 11), background="#e6e9f0", foreground=COLORS["muted"])
+        style.configure("TNotebook.Tab", font=("Segoe UI Semibold", 12), padding=(20, 13), background="#e6e9f0", foreground=COLORS["muted"])
         style.map("TNotebook.Tab", background=[("selected", COLORS["card"])], foreground=[("selected", COLORS["accent"])])
-        style.configure("TCombobox", padding=(8, 7), fieldbackground=COLORS["card"], background=COLORS["card"], bordercolor=COLORS["line"], arrowcolor=COLORS["muted"])
+        style.configure("TCombobox", padding=(10, 9), fieldbackground=COLORS["card"], background=COLORS["card"], bordercolor=COLORS["line"], arrowcolor=COLORS["muted"])
         style.map("TCombobox", bordercolor=[("focus", COLORS["accent"])], fieldbackground=[("readonly", COLORS["card"])])
-        style.configure("TEntry", padding=(9, 8), fieldbackground=COLORS["card"], bordercolor=COLORS["line"])
+        style.configure("TEntry", padding=(11, 10), fieldbackground=COLORS["card"], bordercolor=COLORS["line"])
         style.map("TEntry", bordercolor=[("focus", COLORS["accent"])])
-        style.configure("Treeview", rowheight=31, background=COLORS["card"], fieldbackground=COLORS["card"], foreground=COLORS["ink"], bordercolor=COLORS["line"])
+        style.configure("Treeview", font=("Segoe UI", 11), rowheight=38, background=COLORS["card"], fieldbackground=COLORS["card"], foreground=COLORS["ink"], bordercolor=COLORS["line"])
         style.map("Treeview", background=[("selected", COLORS["accent_soft"])], foreground=[("selected", COLORS["accent_hover"])])
-        style.configure("Treeview.Heading", background=COLORS["card_soft"], foreground=COLORS["muted"], font=("Segoe UI Semibold", 9), padding=(8, 8), relief="flat")
+        style.configure("Treeview.Heading", background=COLORS["card_soft"], foreground=COLORS["muted"], font=("Segoe UI Semibold", 11), padding=(10, 10), relief="flat")
         style.configure("TLabelframe", background=COLORS["card"], bordercolor=COLORS["line"], relief="solid")
-        style.configure("TLabelframe.Label", background=COLORS["card"], foreground=COLORS["muted"], font=("Segoe UI Semibold", 9))
-        style.configure("TCheckbutton", background=COLORS["card"], foreground=COLORS["ink"], padding=(2, 3))
+        style.configure("TLabelframe.Label", background=COLORS["card"], foreground=COLORS["muted"], font=("Segoe UI Semibold", 11))
+        style.configure("TCheckbutton", font=("Segoe UI", 11), background=COLORS["card"], foreground=COLORS["ink"], padding=(3, 5))
         style.configure("Horizontal.TProgressbar", background=COLORS["accent"], troughcolor=COLORS["accent_soft"], borderwidth=0)
 
     def _build_ui(self) -> None:
@@ -212,14 +210,14 @@ class PromptStudio(tk.Tk):
             text="AI邪修视频提示词优化器",
             background=COLORS["nav"],
             foreground="white",
-            font=("Segoe UI Semibold", 22),
+            font=("Segoe UI Semibold", 26),
         ).pack(anchor="w", pady=(19, 1))
         tk.Label(
             brand,
             text="把口语创意与参考素材，整理成模型可直接使用的专业提示词",
             background=COLORS["nav"],
             foreground=COLORS["nav_muted"],
-            font=("Segoe UI", 10),
+            font=("Segoe UI", 12),
         ).pack(anchor="w")
         header_actions = tk.Frame(header, background=COLORS["nav"])
         header_actions.pack(side="right", fill="y", padx=26)
@@ -228,7 +226,7 @@ class PromptStudio(tk.Tk):
             text="作者：大师兄  ·  微信：1921515",
             background=COLORS["nav"],
             foreground=COLORS["nav_muted"],
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 10),
         ).pack(side="right", padx=(18, 0))
         ttk.Button(
             header_actions,
@@ -339,7 +337,7 @@ class PromptStudio(tk.Tk):
             insertbackground=COLORS["accent"],
             padx=12,
             pady=10,
-            font=("Segoe UI", 10),
+            font=("Segoe UI", 12),
             undo=True,
         )
         self.description.grid(row=10, column=0, sticky="ew")
@@ -437,7 +435,7 @@ class PromptStudio(tk.Tk):
             insertbackground=COLORS["accent"],
             padx=14,
             pady=12,
-            font=("Cascadia Mono", 10),
+            font=("Cascadia Mono", 12),
             undo=True,
         )
         self.output.grid(row=0, column=0, sticky="nsew")
@@ -446,7 +444,7 @@ class PromptStudio(tk.Tk):
             self.progress_overlay,
             text="正在分析描述和参考素材……",
             style="Card.TLabel",
-            font=("Segoe UI Semibold", 12),
+            font=("Segoe UI Semibold", 14),
         )
         self.progress_message.pack(pady=(0, 12))
         self.progress_bar = ttk.Progressbar(self.progress_overlay, mode="indeterminate", length=330)
@@ -477,11 +475,13 @@ class PromptStudio(tk.Tk):
             text="选择负责理解文字、图片和视频的视觉模型服务。这里不会调用视频生成接口。",
             style="CardMuted.TLabel",
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(3, 20))
-        ttk.Label(card, text="提示词模型供应商", style="Card.TLabel").grid(row=2, column=0, sticky="w", pady=9)
-        provider_box = ttk.Combobox(card, state="readonly", width=56, textvariable=self.provider, values=PROVIDERS)
-        provider_box.grid(row=2, column=1, sticky="ew", padx=(18, 0), pady=9)
-        provider_box.bind("<<ComboboxSelected>>", lambda _event: self._on_provider_changed())
-        ttk.Label(card, text="供应商 API Key", style="Card.TLabel").grid(row=3, column=0, sticky="w", pady=9)
+        ttk.Label(card, text="接口类型", style="Card.TLabel").grid(row=2, column=0, sticky="w", pady=9)
+        ttk.Label(
+            card,
+            text="OpenAI 兼容 FastAPI",
+            style="Section.TLabel",
+        ).grid(row=2, column=1, sticky="w", padx=(18, 0), pady=9)
+        ttk.Label(card, text="API Key", style="Card.TLabel").grid(row=3, column=0, sticky="w", pady=9)
         api_key_row = ttk.Frame(card, style="Card.TFrame")
         api_key_row.grid(row=3, column=1, sticky="ew", padx=(18, 0), pady=9)
         api_key_row.columnconfigure(0, weight=1)
@@ -492,7 +492,7 @@ class PromptStudio(tk.Tk):
             text="记住 API Key",
             variable=self.remember_api_key,
         ).grid(row=0, column=1, padx=(12, 0))
-        ttk.Label(card, text="OpenAI Base URL", style="Card.TLabel").grid(row=4, column=0, sticky="w", pady=9)
+        ttk.Label(card, text="FastAPI Base URL", style="Card.TLabel").grid(row=4, column=0, sticky="w", pady=9)
         self.base_url_entry = ttk.Entry(card, textvariable=self.base_url)
         self.base_url_entry.grid(row=4, column=1, sticky="ew", padx=(18, 0), pady=9)
         ttk.Label(card, text="视觉模型 ID", style="Card.TLabel").grid(row=5, column=0, sticky="w", pady=9)
@@ -1140,18 +1140,18 @@ class PromptStudio(tk.Tk):
         metadata = f"生成时间：{record.display_time}    时长：{duration_text}    画幅：{record.aspect_ratio}"
         ttk.Label(shell, text=metadata, style="Muted.TLabel").pack(anchor="w", pady=(2, 14))
 
-        ttk.Label(shell, text="原始描述", font=("Segoe UI Semibold", 11)).pack(anchor="w")
-        description = tk.Text(shell, height=6, wrap="word", relief="solid", borderwidth=1, font=("Segoe UI", 10))
+        ttk.Label(shell, text="原始描述", font=("Segoe UI Semibold", 13)).pack(anchor="w")
+        description = tk.Text(shell, height=6, wrap="word", relief="solid", borderwidth=1, font=("Segoe UI", 12))
         description.pack(fill="x", pady=(6, 14))
         description.insert("1.0", record.description)
         description.configure(state="disabled")
 
-        ttk.Label(shell, text="生成的规范提示词", font=("Segoe UI Semibold", 11)).pack(anchor="w")
+        ttk.Label(shell, text="生成的规范提示词", font=("Segoe UI Semibold", 13)).pack(anchor="w")
         prompt_frame = ttk.Frame(shell)
         prompt_frame.pack(fill="both", expand=True, pady=(6, 12))
         prompt_frame.columnconfigure(0, weight=1)
         prompt_frame.rowconfigure(0, weight=1)
-        prompt = tk.Text(prompt_frame, wrap="word", relief="solid", borderwidth=1, font=("Consolas", 10))
+        prompt = tk.Text(prompt_frame, wrap="word", relief="solid", borderwidth=1, font=("Cascadia Mono", 12))
         prompt.grid(row=0, column=0, sticky="nsew")
         prompt_scrollbar = ttk.Scrollbar(prompt_frame, orient="vertical", command=prompt.yview)
         prompt_scrollbar.grid(row=0, column=1, sticky="ns")
@@ -1228,33 +1228,11 @@ class PromptStudio(tk.Tk):
         if previous_provider and previous_provider != provider:
             self.api_key.set("")
         self._loaded_key_provider = provider
-        if provider == SEEDANCE_PROVIDER:
-            self.base_url.set("https://api.seedance.nz/v1/chat/completions")
-            self.model.set("bytedance/doubao-seed-evolving")
-            self.base_url_entry.configure(state="disabled")
-            self.model_entry.configure(state="disabled")
-            self.provider_help.configure(
-                text="Key 只用于提示词增强。固定调用 api.seedance.nz，视觉模型为 bytedance/doubao-seed-evolving；本地图片/视频先上传至该服务。环境变量：SEEDANCE_API_KEY。"
-            )
-        elif provider == WORKSHOP_PROVIDER:
-            self.base_url.set("https://ai.t8star.org/v1/chat/completions")
-            if self.model.get().strip() in {"", "bytedance/doubao-seed-evolving"}:
-                self.model.set("gemini-3.5-flash")
-            self.base_url_entry.configure(state="disabled")
-            self.model_entry.configure(state="normal")
-            self.provider_help.configure(
-                text="Key 只用于提示词增强。固定调用 ai.t8star.org；默认 gemini-3.5-flash，也可填写该平台支持图片/视频理解的 Custom 模型。环境变量：T8STAR_API_KEY。"
-            )
-        else:
-            if self.base_url.get().startswith(("https://api.seedance.nz", "https://ai.t8star.org")):
-                self.base_url.set("")
-            if self.model.get() in {"bytedance/doubao-seed-evolving", "gemini-3.5-flash"}:
-                self.model.set("")
-            self.base_url_entry.configure(state="normal")
-            self.model_entry.configure(state="normal")
-            self.provider_help.configure(
-                text="填写兼容服务商的 Base URL 与视觉模型 ID。图片以 image_url Data URL 发送，视频以 video_url Data URL 发送；供应商必须支持完整视频理解。环境变量：OPENAI_API_KEY / OPENAI_BASE_URL。"
-            )
+        self.base_url_entry.configure(state="normal")
+        self.model_entry.configure(state="normal")
+        self.provider_help.configure(
+            text="填写你自己的 OpenAI 兼容 FastAPI 地址和视觉模型 ID。接口需支持 POST /v1/chat/completions；图片通过 image_url Data URL 发送，视频通过 video_url Data URL 发送，并返回 choices[0].message.content。环境变量：OPENAI_API_KEY / OPENAI_BASE_URL。"
+        )
         if self.remember_api_key.get():
             try:
                 self.api_key.set(load_api_key(provider))

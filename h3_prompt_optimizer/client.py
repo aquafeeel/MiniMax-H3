@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import json
-import mimetypes
 import os
 import re
 import urllib.error
 import urllib.request
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,10 +16,8 @@ class APIError(RuntimeError):
     pass
 
 
-SEEDANCE_PROVIDER = "贞贞平价小屋（推荐）"
-WORKSHOP_PROVIDER = "贞贞的 AI 工坊（图片/视频）"
-OPENAI_PROVIDER = "OpenAI 兼容接口（备用）"
-PROVIDERS = (SEEDANCE_PROVIDER, WORKSHOP_PROVIDER, OPENAI_PROVIDER)
+FASTAPI_PROVIDER = "自定义 FastAPI（OpenAI 兼容）"
+PROVIDERS = (FASTAPI_PROVIDER,)
 
 
 def validate_api_key(value: str) -> str:
@@ -49,22 +45,13 @@ class ProviderConfig:
 
     @property
     def resolved_key(self) -> str:
-        variable = {
-            SEEDANCE_PROVIDER: "SEEDANCE_API_KEY",
-            WORKSHOP_PROVIDER: "T8STAR_API_KEY",
-            OPENAI_PROVIDER: "OPENAI_API_KEY",
-        }.get(self.provider, "OPENAI_API_KEY")
-        return validate_api_key(self.api_key or os.environ.get(variable, ""))
+        return validate_api_key(self.api_key or os.environ.get("OPENAI_API_KEY", ""))
 
     @property
     def endpoint(self) -> str:
-        if self.provider == SEEDANCE_PROVIDER:
-            return "https://api.seedance.nz/v1/chat/completions"
-        if self.provider == WORKSHOP_PROVIDER:
-            return "https://ai.t8star.org/v1/chat/completions"
         base = self.base_url.strip() or os.environ.get("OPENAI_BASE_URL", "").strip()
         if not re.match(r"^https?://", base):
-            raise APIError("OpenAI 兼容 Base URL 必须以 http:// 或 https:// 开头。")
+            raise APIError("FastAPI Base URL 必须以 http:// 或 https:// 开头。")
         base = base.rstrip("/")
         if base.endswith("/chat/completions"):
             return base
@@ -72,12 +59,8 @@ class ProviderConfig:
 
     @property
     def resolved_model(self) -> str:
-        if self.provider == SEEDANCE_PROVIDER:
-            return "bytedance/doubao-seed-evolving"
-        if self.provider == WORKSHOP_PROVIDER:
-            return self.model.strip() or "gemini-3.5-flash"
         if not self.model.strip():
-            raise APIError("OpenAI 兼容接口需要填写视觉模型 ID。")
+            raise APIError("自定义 FastAPI 接口需要填写视觉模型 ID。")
         return self.model.strip()
 
 
@@ -124,37 +107,9 @@ class PromptLLMClient:
             counters[kind] += 1
             label = media_label(kind, counters[kind], label_style)
             parts.append({"type": "text", "text": f"The next attached {kind} is {label}. Analyze its complete content."})
-            if self.config.provider == SEEDANCE_PROVIDER:
-                url = self._upload_seedance(key, path)
-                parts.append({f"{kind}_url": {"url": url}, "type": f"{kind}_url"})
-            elif self.config.provider == WORKSHOP_PROVIDER:
-                # This gateway's tested Gemini route consumes video data URLs via image_url.
-                parts.append({"type": "image_url", "image_url": {"url": data_url(path)}})
-            else:
-                block_type = "image_url" if kind == "image" else "video_url"
-                parts.append({"type": block_type, block_type: {"url": data_url(path)}})
+            block_type = "image_url" if kind == "image" else "video_url"
+            parts.append({"type": block_type, block_type: {"url": data_url(path)}})
         return parts
-
-    def _upload_seedance(self, key: str, path: Path) -> str:
-        boundary = f"----H3PromptStudio{uuid.uuid4().hex}"
-        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        data = path.read_bytes()
-        body = (
-            f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="file"; filename="{path.name}"\r\n'
-            f"Content-Type: {mime}\r\n\r\n"
-        ).encode("utf-8") + data + f"\r\n--{boundary}--\r\n".encode("ascii")
-        request = urllib.request.Request(
-            "https://api.seedance.nz/v1/files/upload",
-            data=body,
-            headers={"Authorization": f"Bearer {key}", "Content-Type": f"multipart/form-data; boundary={boundary}"},
-            method="POST",
-        )
-        response = self._open(request)
-        url = response.get("url") if isinstance(response, dict) else None
-        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
-            raise APIError("平价小屋素材上传未返回有效 URL。")
-        return url
 
     def _json_request(self, endpoint: str, key: str, payload: dict) -> dict:
         request = urllib.request.Request(

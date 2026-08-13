@@ -38,13 +38,17 @@
 
 Seedance 2.0 支持中文或英文正文、简单或复杂分镜、AUTO/固定 1–20 镜头、字幕策略和稳定性策略。素材引用统一使用官方 `@图片1/@视频1` 格式；图片和视频分别从 1 开始编号，并与下游生成平台中的素材顺序保持一致。
 
-## 提示词理解供应商
+## 自定义提示词理解接口
 
-| 供应商 | 固定接口/默认模型 | 素材方式 |
-| --- | --- | --- |
-| 贞贞平价小屋 | `api.seedance.nz` / `bytedance/doubao-seed-evolving` | 本地素材上传后参与同一次多模态请求 |
-| 贞贞的 AI 工坊 | `ai.t8star.org` / `gemini-3.5-flash` | 图片与完整视频使用 Base64 Data URL |
-| OpenAI 兼容 | 用户填写 Base URL 与视觉模型 ID | 图片 `image_url`，视频 `video_url` |
+软件不再内置或推荐第三方提示词平台。用户自行填写 OpenAI 兼容 FastAPI 的 Base URL、API Key 与视觉模型 ID。
+
+接口要求：
+
+- 支持 `POST /v1/chat/completions`，也可直接填写完整的 `/chat/completions` 地址。
+- 请求体使用 OpenAI 兼容的 `model`、`messages`、`temperature` 和 `stream` 字段。
+- 图片使用 `image_url` Data URL，视频使用 `video_url` Data URL。
+- 视觉模型必须支持图片和完整视频理解。
+- 返回值需包含 `choices[0].message.content`。
 
 API Key 默认只保留在当前运行内存中。勾选“记住 API Key”后，Windows 会保存到系统凭据管理器，macOS 会保存到钥匙串；明文 Key 不会写入 `config.json`。也可分别使用 `SEEDANCE_API_KEY`、`T8STAR_API_KEY`、`OPENAI_API_KEY` 和 `OPENAI_BASE_URL` 环境变量。
 
@@ -79,7 +83,7 @@ Python 需要包含 Tk。python.org 的 Windows 与 macOS 官方安装包默认�
 2. 设置 4–15 秒时长、画幅、改写强度和镜头数。
 3. 用中文口语写明主体、动作、镜头、对白、声音和禁止事项。
 4. 按模式添加素材；界面只显示与当前能力和素材类型相关的用途，用鼠标勾选一个或多个选项，只有特殊需求才勾选“自定义用途”并补充文字。
-5. 在“提示词模型设置”选择平价小屋、AI 工坊或 OpenAI 兼容接口，填写对应 Key。
+5. 在“模型与 API 设置”填写自己的 FastAPI Base URL、API Key 和视觉模型 ID。
 6. 查看本地格式校验提醒，复制或保存结果；需要复用旧提示词时，点击顶部“历史记录”搜索并查看详情。
 
 改写强度：
@@ -117,4 +121,4 @@ PyInstaller 不能从 Windows 交叉编译 macOS `.app`，因此两个平台需�
 ## 参考与归属
 
 - 核心规范来自本仓库官方 `skills/h3-prompt-writing`。
-- 架构参考 `T8mars/comfyui-minimax-h3-prompt-enhancer-T8` 的约束优先级、改写强度、镜头控制、结果清洗与输入安全思想；未引入其 ComfyUI 节点、前端扩展或商业上传接口代码。
+- 架构参考 `T8mars/comfyui-minimax-h3-prompt-enhancer-T8` 的约束优先级、改写强度、镜头控制、结果清洗与输入安全思想；未引入其 ComfyUI 节点、前端扩展或第三方平台上传接口代码。
