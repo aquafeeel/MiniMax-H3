@@ -1,6 +1,7 @@
 from unittest import TestCase
 
 from h3_prompt_optimizer.client import (
+    APIError,
     OPENAI_PROVIDER,
     SEEDANCE_PROVIDER,
     WORKSHOP_PROVIDER,
@@ -9,6 +10,19 @@ from h3_prompt_optimizer.client import (
 
 
 class ProviderConfigTests(TestCase):
+    def test_api_key_rejects_pasted_launch_commands(self):
+        config = ProviderConfig(
+            SEEDANCE_PROVIDER,
+            "cd D:\\Code\\Minimax-H3-prompt\\MiniMax-H3\r\npython -m h3_prompt_optimizer",
+        )
+        with self.assertRaisesRegex(APIError, "不要填写.*启动命令"):
+            _ = config.resolved_key
+
+    def test_api_key_rejects_bearer_prefix(self):
+        config = ProviderConfig(SEEDANCE_PROVIDER, "Bearer actual-key")
+        with self.assertRaisesRegex(APIError, "Bearer"):
+            _ = config.resolved_key
+
     def test_seedance_provider_is_fixed(self):
         config = ProviderConfig(SEEDANCE_PROVIDER, "key")
         self.assertEqual(config.endpoint, "https://api.seedance.nz/v1/chat/completions")

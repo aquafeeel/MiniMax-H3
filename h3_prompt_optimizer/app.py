@@ -729,7 +729,13 @@ class PromptStudio(tk.Tk):
             messagebox.showerror("缺少描述", "请先用口语描述你想要的视频。")
             return
         config = ProviderConfig(self.provider.get(), self.api_key.get(), self.base_url.get(), self.model.get())
-        if not config.resolved_key:
+        try:
+            resolved_key = config.resolved_key
+        except APIError as exc:
+            self.tabs.select(self.settings_tab)
+            messagebox.showerror("API Key 格式错误", str(exc))
+            return
+        if not resolved_key:
             self.tabs.select(self.settings_tab)
             messagebox.showerror("缺少 API Key", "请填写当前提示词模型供应商的 API Key，或配置对应环境变量。")
             return

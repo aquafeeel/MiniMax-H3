@@ -24,6 +24,21 @@ OPENAI_PROVIDER = "OpenAI 兼容接口（备用）"
 PROVIDERS = (SEEDANCE_PROVIDER, WORKSHOP_PROVIDER, OPENAI_PROVIDER)
 
 
+def validate_api_key(value: str) -> str:
+    key = value.strip()
+    if not key:
+        return ""
+    if "\r" in key or "\n" in key:
+        raise APIError("API Key 中包含换行。请只填写纯 API Key，不要填写 cd、python 等启动命令。")
+    if re.match(r"^bearer\s+", key, re.IGNORECASE):
+        raise APIError("API Key 不需要添加 Bearer 前缀，请只粘贴 Key 本身。")
+    if re.match(r"^(?:cd\s|python(?:3)?\s|py\s|set\s|export\s|\$env:)", key, re.IGNORECASE):
+        raise APIError("API Key 输入错误：不要填写 cd、python 等启动命令，请只粘贴 API Key。")
+    if any(ord(character) < 32 or ord(character) == 127 for character in key):
+        raise APIError("API Key 中包含不可见控制字符，请重新粘贴纯 API Key。")
+    return key
+
+
 @dataclass(frozen=True)
 class ProviderConfig:
     provider: str
@@ -39,7 +54,7 @@ class ProviderConfig:
             WORKSHOP_PROVIDER: "T8STAR_API_KEY",
             OPENAI_PROVIDER: "OPENAI_API_KEY",
         }.get(self.provider, "OPENAI_API_KEY")
-        return self.api_key.strip() or os.environ.get(variable, "").strip()
+        return validate_api_key(self.api_key or os.environ.get(variable, ""))
 
     @property
     def endpoint(self) -> str:
