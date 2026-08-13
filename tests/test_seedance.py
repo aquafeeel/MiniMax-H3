@@ -3,6 +3,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from h3_prompt_optimizer.seedance import (
+    SEEDANCE_LABELS,
     SeedanceMode,
     build_seedance_system_prompt,
     build_seedance_user_prompt,
@@ -11,6 +12,9 @@ from h3_prompt_optimizer.seedance import (
 
 
 class SeedancePromptTests(TestCase):
+    def test_i2v_uses_image_to_video_label(self):
+        self.assertEqual(SEEDANCE_LABELS[SeedanceMode.I2V], "图生视频")
+
     def test_system_prompt_excludes_h3_protocol(self):
         prompt = build_seedance_system_prompt(
             SeedanceMode.FL_I2V, "balanced", 2, "中文", "复杂", "seedance_cn", "AUTO", "AUTO"

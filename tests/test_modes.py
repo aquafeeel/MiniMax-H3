@@ -2,10 +2,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from h3_prompt_optimizer.modes import Mode, validate_inputs
+from h3_prompt_optimizer.modes import MODE_LABELS, Mode, validate_inputs
 
 
 class ModeValidationTests(TestCase):
+    def test_i2va_uses_image_to_video_label(self):
+        self.assertEqual(MODE_LABELS[Mode.I2VA], "图生视频")
+
     def test_t2va_accepts_no_assets(self):
         self.assertEqual(validate_inputs(Mode.T2VA, 6, []), [])
 

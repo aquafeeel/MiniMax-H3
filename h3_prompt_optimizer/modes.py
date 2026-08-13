@@ -15,7 +15,7 @@ class Mode(str, Enum):
 
 MODE_LABELS = {
     Mode.T2VA: "文生视频",
-    Mode.I2VA: "首帧生视频",
+    Mode.I2VA: "图生视频",
     Mode.FL2VA: "首尾帧生视频",
     Mode.L2VA: "尾帧生视频",
     Mode.REF2VA: "全参考生视频",
@@ -33,7 +33,7 @@ class ModeSpec:
 
 MODE_SPECS: dict[Mode, ModeSpec] = {
     Mode.T2VA: ModeSpec("文生视频", "仅用口语描述构建完整视听时间线", (0, 0)),
-    Mode.I2VA: ModeSpec("首帧生视频", "上传首帧，画面从该帧连续发展", (1, 1)),
+    Mode.I2VA: ModeSpec("图生视频", "上传一张起始图片，画面从该图连续发展", (1, 1)),
     Mode.FL2VA: ModeSpec("首尾帧生视频", "上传首帧和尾帧，补全连续变化路径", (2, 2)),
     Mode.L2VA: ModeSpec("尾帧生视频", "上传尾帧，推导合理开场并收束到该帧", (1, 1)),
     Mode.REF2VA: ModeSpec(

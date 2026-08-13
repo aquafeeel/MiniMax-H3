@@ -22,7 +22,7 @@ class SeedanceMode(str, Enum):
 SEEDANCE_TITLES = {
     SeedanceMode.AUTO: "自动判断",
     SeedanceMode.T2V: "文生视频",
-    SeedanceMode.I2V: "首帧生视频",
+    SeedanceMode.I2V: "图生视频",
     SeedanceMode.FL_I2V: "首尾帧生视频",
     SeedanceMode.MULTI_REF: "多模态参考生成",
     SeedanceMode.VIDEO_EDIT: "视频编辑（增删改）",
@@ -88,7 +88,7 @@ def validate_seedance_inputs(mode: SeedanceMode, duration: int, files: list[Path
         errors.append("Seedance 2.0 混合素材总数最多 12 个。")
     requirements = {
         SeedanceMode.T2V: (0, 0, "文生视频不能添加素材。"),
-        SeedanceMode.I2V: (1, 0, "首帧生视频需要且只能使用 1 张图片。"),
+        SeedanceMode.I2V: (1, 0, "图生视频需要且只能使用 1 张图片。"),
         SeedanceMode.FL_I2V: (2, 0, "首尾帧生视频需要且只能使用 2 张图片。"),
     }
     if mode in requirements:

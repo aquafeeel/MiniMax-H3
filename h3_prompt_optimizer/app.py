@@ -43,6 +43,20 @@ COLORS = {
 MODE_BY_LABEL = {label: mode for mode, label in MODE_LABELS.items()}
 SEEDANCE_BY_LABEL = {label: mode for mode, label in SEEDANCE_LABELS.items()}
 REWRITE_LABELS = {"严格改写": "strict", "平衡优化": "balanced", "创意增强": "creative"}
+PURPOSE_OPTIONS = (
+    "作为起始画面",
+    "作为结束画面",
+    "锁定人物外貌",
+    "参考服装造型",
+    "参考产品或道具",
+    "参考场景构图",
+    "参考画面风格",
+    "参考动作表演",
+    "参考镜头运动",
+    "参考光线色彩",
+    "作为待编辑视频",
+    "作为待延长视频",
+)
 
 
 class PromptStudio(tk.Tk):
@@ -72,7 +86,11 @@ class PromptStudio(tk.Tk):
         self.status = tk.StringVar(value="就绪")
         self.assets: list[Path] = []
         self.asset_notes: dict[str, str] = {}
-        self.asset_note_editor = tk.StringVar(value="")
+        self.asset_purposes: dict[str, set[str]] = {}
+        self.asset_custom_notes: dict[str, str] = {}
+        self.purpose_vars = {purpose: tk.BooleanVar(value=False) for purpose in PURPOSE_OPTIONS}
+        self.custom_purpose_enabled = tk.BooleanVar(value=False)
+        self.custom_purpose_editor = tk.StringVar(value="")
         self._active_asset: Path | None = None
         self._refreshing_assets = False
         self._result_queue: queue.Queue[tuple[str, object]] = queue.Queue()
@@ -204,7 +222,7 @@ class PromptStudio(tk.Tk):
         self.asset_list = ttk.Treeview(assets_frame, columns=("label", "file", "note"), show="headings", height=5, selectmode="browse")
         self.asset_list.heading("label", text="素材编号")
         self.asset_list.heading("file", text="文件名")
-        self.asset_list.heading("note", text="用途说明")
+        self.asset_list.heading("note", text="已选用途")
         self.asset_list.column("label", width=95, stretch=False)
         self.asset_list.column("file", width=190, stretch=True)
         self.asset_list.column("note", width=250, stretch=True)
@@ -214,15 +232,34 @@ class PromptStudio(tk.Tk):
         scrollbar.grid(row=0, column=1, sticky="ns")
         self.asset_list.configure(yscrollcommand=scrollbar.set)
 
-        note_row = ttk.Frame(assets_frame, style="Card.TFrame")
-        note_row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(7, 0))
-        note_row.columnconfigure(1, weight=1)
-        ttk.Label(note_row, text="所选素材用途：", style="Card.TLabel").grid(row=0, column=0, sticky="w")
-        self.asset_note_entry = ttk.Entry(note_row, textvariable=self.asset_note_editor, state="disabled")
-        self.asset_note_entry.grid(row=0, column=1, sticky="ew", padx=(6, 0))
-        self.asset_note_entry.bind("<Return>", self._save_inline_note)
-        self.asset_note_entry.bind("<FocusOut>", self._save_inline_note)
-        ttk.Label(note_row, text="例如：锁定人物外貌、参考产品材质、复刻视频运镜", style="Card.TLabel", foreground=COLORS["muted"]).grid(row=1, column=1, sticky="w", pady=(3, 0))
+        purpose_box = ttk.LabelFrame(assets_frame, text="所选素材用途（可多选）", padding=(8, 5))
+        purpose_box.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(7, 0))
+        for column in range(4):
+            purpose_box.columnconfigure(column, weight=1)
+        self.purpose_checks: list[ttk.Checkbutton] = []
+        for index, purpose in enumerate(PURPOSE_OPTIONS):
+            check = ttk.Checkbutton(
+                purpose_box,
+                text=purpose,
+                variable=self.purpose_vars[purpose],
+                command=self._save_asset_purposes,
+            )
+            check.grid(row=index // 4, column=index % 4, sticky="w", padx=(0, 8), pady=2)
+            self.purpose_checks.append(check)
+
+        self.custom_purpose_check = ttk.Checkbutton(
+            purpose_box,
+            text="自定义用途",
+            variable=self.custom_purpose_enabled,
+            command=self._toggle_custom_purpose,
+        )
+        self.custom_purpose_check.grid(row=3, column=0, sticky="w", pady=(5, 0))
+        self.custom_purpose_entry = ttk.Entry(purpose_box, textvariable=self.custom_purpose_editor, state="disabled")
+        self.custom_purpose_entry.grid(row=3, column=1, columnspan=3, sticky="ew", padx=(6, 0), pady=(5, 0))
+        self.custom_purpose_entry.bind("<Return>", self._save_asset_purposes)
+        self.custom_purpose_entry.bind("<FocusOut>", self._save_asset_purposes)
+        self.custom_purpose_entry.bind("<KeyRelease>", self._save_asset_purposes)
+        self._set_purpose_controls_enabled(False)
 
         self.output_title = ttk.Label(right, text="4. MiniMax H3 规范提示词", style="Card.TLabel", font=("Segoe UI Semibold", 12))
         self.output_title.grid(row=0, column=0, sticky="w")
@@ -288,14 +325,13 @@ class PromptStudio(tk.Tk):
 
     def _on_mode_changed(self) -> None:
         self._active_asset = None
-        self.asset_note_editor.set("")
-        self.asset_note_entry.configure(state="disabled")
+        self._clear_purpose_editor()
         if self.target.get() == "Seedance 2.0":
             mode = self._selected_seedance_mode()
             requirements = {
                 SeedanceMode.AUTO: "根据口语意图与素材自动判断任务",
                 SeedanceMode.T2V: "仅文字，不添加素材",
-                SeedanceMode.I2V: "上传 1 张首帧图片",
+                SeedanceMode.I2V: "上传 1 张起始图片",
                 SeedanceMode.FL_I2V: "依次上传首帧、尾帧两张图片",
                 SeedanceMode.MULTI_REF: "最多 9 张图片、3 个视频，总数最多 12",
                 SeedanceMode.VIDEO_EDIT: "第一个视频是被编辑源视频",
@@ -307,6 +343,8 @@ class PromptStudio(tk.Tk):
             self.reference_syntax.set("火山官方（@图片N）" if self.output_language.get() == "中文" else "Seedance.nz（@Image N）")
             self.assets.clear()
             self.asset_notes.clear()
+            self.asset_purposes.clear()
+            self.asset_custom_notes.clear()
             self._refresh_assets()
             return
         spec = MODE_SPECS[self._selected_mode()]
@@ -318,6 +356,8 @@ class PromptStudio(tk.Tk):
         self.mode_help.configure(text=f"{spec.title}：{spec.summary}{suffix}")
         self.assets.clear()
         self.asset_notes.clear()
+        self.asset_purposes.clear()
+        self.asset_custom_notes.clear()
         self._refresh_assets()
 
     def _add_assets(self) -> None:
@@ -338,44 +378,73 @@ class PromptStudio(tk.Tk):
             path = Path(raw)
             if path not in self.assets:
                 self.assets.append(path)
+                defaults = self._default_asset_purposes(len(self.assets) - 1)
+                self.asset_purposes[str(path)] = defaults
+                self.asset_notes[str(path)] = "；".join(purpose for purpose in PURPOSE_OPTIONS if purpose in defaults)
         selected = self.assets[-1] if paths and self.assets else None
         self._refresh_assets(selected)
-        if selected is not None:
-            self.asset_note_entry.focus_set()
+
+    def _default_asset_purposes(self, index: int) -> set[str]:
+        if self.target.get() == "MiniMax H3":
+            mode = self._selected_mode()
+            if mode is Mode.I2VA:
+                return {"作为起始画面"}
+            if mode is Mode.FL2VA:
+                return {"作为起始画面"} if index == 0 else {"作为结束画面"} if index == 1 else set()
+            if mode is Mode.L2VA:
+                return {"作为结束画面"}
+            return set()
+        mode = self._selected_seedance_mode()
+        if mode is SeedanceMode.I2V:
+            return {"作为起始画面"}
+        if mode is SeedanceMode.FL_I2V:
+            return {"作为起始画面"} if index == 0 else {"作为结束画面"} if index == 1 else set()
+        if mode in {SeedanceMode.VIDEO_EDIT, SeedanceMode.COMBINED} and index == 0:
+            return {"作为待编辑视频"}
+        if mode is SeedanceMode.VIDEO_EXTEND and index == 0:
+            return {"作为待延长视频"}
+        return set()
 
     def _remove_asset(self) -> None:
-        self._save_inline_note()
+        self._save_asset_purposes()
         selected = self.asset_list.selection()
         if not selected:
             return
         index = self.asset_list.index(selected[0])
         path = self.assets.pop(index)
         self.asset_notes.pop(str(path), None)
+        self.asset_purposes.pop(str(path), None)
+        self.asset_custom_notes.pop(str(path), None)
         self._active_asset = None
-        self.asset_note_editor.set("")
-        self.asset_note_entry.configure(state="disabled")
+        self._clear_purpose_editor()
         self._refresh_assets()
 
     def _on_asset_selected(self, _event=None) -> None:
         if self._refreshing_assets:
             return
-        self._save_inline_note()
+        self._save_asset_purposes()
         selected = self.asset_list.selection()
         if not selected:
             self._active_asset = None
-            self.asset_note_editor.set("")
-            self.asset_note_entry.configure(state="disabled")
+            self._clear_purpose_editor()
             return
         index = self.asset_list.index(selected[0])
         self._active_asset = self.assets[index]
-        self.asset_note_editor.set(self.asset_notes.get(str(self._active_asset), ""))
-        self.asset_note_entry.configure(state="normal")
+        self._load_purpose_editor(self._active_asset)
 
-    def _save_inline_note(self, _event=None) -> None:
+    def _save_asset_purposes(self, _event=None) -> None:
         if self._active_asset is None or self._refreshing_assets:
             return
-        note = self.asset_note_editor.get().strip()
-        self.asset_notes[str(self._active_asset)] = note
+        key = str(self._active_asset)
+        selected = {purpose for purpose, variable in self.purpose_vars.items() if variable.get()}
+        custom_note = self.custom_purpose_editor.get().strip()
+        self.asset_purposes[key] = selected
+        self.asset_custom_notes[key] = custom_note
+        notes = [purpose for purpose in PURPOSE_OPTIONS if purpose in selected]
+        if self.custom_purpose_enabled.get() and custom_note:
+            notes.append(custom_note)
+        note = "；".join(notes)
+        self.asset_notes[key] = note
         try:
             index = self.assets.index(self._active_asset)
             item = self.asset_list.get_children()[index]
@@ -385,6 +454,42 @@ class PromptStudio(tk.Tk):
         if len(values) == 3:
             values[2] = note
             self.asset_list.item(item, values=values)
+
+    def _toggle_custom_purpose(self) -> None:
+        if self._active_asset is None:
+            self.custom_purpose_enabled.set(False)
+            return
+        if not self.custom_purpose_enabled.get():
+            self.custom_purpose_editor.set("")
+        self.custom_purpose_entry.configure(state="normal" if self.custom_purpose_enabled.get() else "disabled")
+        self._save_asset_purposes()
+        if self.custom_purpose_enabled.get():
+            self.custom_purpose_entry.focus_set()
+
+    def _set_purpose_controls_enabled(self, enabled: bool) -> None:
+        state = "normal" if enabled else "disabled"
+        for check in self.purpose_checks:
+            check.configure(state=state)
+        self.custom_purpose_check.configure(state=state)
+        custom_state = "normal" if enabled and self.custom_purpose_enabled.get() else "disabled"
+        self.custom_purpose_entry.configure(state=custom_state)
+
+    def _clear_purpose_editor(self) -> None:
+        for variable in self.purpose_vars.values():
+            variable.set(False)
+        self.custom_purpose_enabled.set(False)
+        self.custom_purpose_editor.set("")
+        self._set_purpose_controls_enabled(False)
+
+    def _load_purpose_editor(self, path: Path) -> None:
+        key = str(path)
+        selected = self.asset_purposes.get(key, set())
+        for purpose, variable in self.purpose_vars.items():
+            variable.set(purpose in selected)
+        custom_note = self.asset_custom_notes.get(key, "")
+        self.custom_purpose_editor.set(custom_note)
+        self.custom_purpose_enabled.set(bool(custom_note))
+        self._set_purpose_controls_enabled(True)
 
     def _refresh_assets(self, select_path: Path | None = None) -> None:
         self._refreshing_assets = True
@@ -413,8 +518,7 @@ class PromptStudio(tk.Tk):
         self._refreshing_assets = False
         if select_path is not None:
             self._active_asset = select_path
-            self.asset_note_editor.set(self.asset_notes.get(str(select_path), ""))
-            self.asset_note_entry.configure(state="normal")
+            self._load_purpose_editor(select_path)
 
     def _generate(self) -> None:
         description = self.description.get("1.0", "end-1c").strip()
