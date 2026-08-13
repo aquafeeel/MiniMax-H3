@@ -24,8 +24,10 @@ def load_settings() -> dict[str, str]:
         return {}
 
 
-def save_settings(base_url: str, model: str) -> None:
+def save_settings(provider: str, base_url: str, model: str) -> None:
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"base_url": base_url, "model": model}, ensure_ascii=False, indent=2), encoding="utf-8")
-
+    path.write_text(
+        json.dumps({"provider": provider, "base_url": base_url, "model": model}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )

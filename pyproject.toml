@@ -3,9 +3,9 @@ requires = ["setuptools>=75", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "minimax-h3-prompt-studio"
+name = "ai-video-prompt-studio"
 version = "0.1.0"
-description = "Cross-platform desktop prompt optimizer for MiniMax H3"
+description = "Cross-platform desktop prompt optimizer for MiniMax H3 and Seedance 2.0"
 readme = "PROMPT_STUDIO.md"
 requires-python = ">=3.10"
 license = { text = "See the upstream MiniMax H3 repository license" }
@@ -13,7 +13,7 @@ authors = [{ name = "aquafeeel" }]
 dependencies = []
 
 [project.gui-scripts]
-h3-prompt-studio = "h3_prompt_optimizer.app:main"
+ai-video-prompt-studio = "h3_prompt_optimizer.app:main"
 
 [tool.setuptools.packages.find]
 include = ["h3_prompt_optimizer*"]
@@ -23,4 +23,3 @@ h3_prompt_optimizer = ["resources/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-
