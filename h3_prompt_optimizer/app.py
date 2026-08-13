@@ -175,10 +175,13 @@ class PromptStudio(tk.Tk):
         self._contact_qr_image: ImageTk.PhotoImage | None = None
         self.connection_status = tk.StringVar(value="尚未测试连接")
         self._testing_connection = False
+        self._layout_mode = "wide"
+        self._layout_after_id: str | None = None
 
         self._configure_styles()
         self._build_ui()
         self._on_target_changed()
+        self.bind("<Configure>", self._schedule_responsive_layout)
         self.after(120, self._poll_result)
 
     def _configure_adaptive_window(self) -> None:
@@ -208,6 +211,8 @@ class PromptStudio(tk.Tk):
         style.map("Accent.TButton", background=[("active", COLORS["accent_hover"]), ("disabled", "#aaa7d7")])
         style.configure("Secondary.TButton", font=("Segoe UI", 11), background=COLORS["card"], foreground=COLORS["ink"], bordercolor=COLORS["line"], padding=(16, 11))
         style.map("Secondary.TButton", background=[("active", COLORS["card_soft"])])
+        style.configure("Header.TButton", font=("Segoe UI Semibold", 11), background="#ffffff", foreground=COLORS["nav"], borderwidth=0, padding=(18, 11))
+        style.map("Header.TButton", background=[("active", COLORS["accent_soft"])], foreground=[("active", COLORS["accent_hover"])])
         style.configure("Danger.TButton", font=("Segoe UI", 11), background=COLORS["card"], foreground=COLORS["danger"], bordercolor=COLORS["line"], padding=(14, 10))
         style.map("Danger.TButton", background=[("active", "#fff1f0")])
         style.configure("TNotebook", background=COLORS["bg"], borderwidth=0, tabmargins=(0, 0, 0, 0))
@@ -226,29 +231,42 @@ class PromptStudio(tk.Tk):
         style.configure("Horizontal.TProgressbar", background=COLORS["accent"], troughcolor=COLORS["accent_soft"], borderwidth=0)
 
     def _build_ui(self) -> None:
-        header = tk.Frame(self, background=COLORS["nav"], height=100)
-        header.pack(fill="x")
-        header.pack_propagate(False)
+        self.header = tk.Frame(self, background=COLORS["nav"])
+        self.header.pack(fill="x")
+        header = self.header
         brand = tk.Frame(header, background=COLORS["nav"])
-        brand.pack(side="left", fill="y", padx=28)
+        brand.pack(side="left", fill="both", expand=True, padx=(28, 16), pady=(16, 14))
+        title_row = tk.Frame(brand, background=COLORS["nav"])
+        title_row.pack(anchor="w", fill="x")
         tk.Label(
-            brand,
-            text="AI邪修视频提示词优化器（尹晨俱乐部会员专用版）",
+            title_row,
+            text="AI邪修视频提示词优化器",
             background=COLORS["nav"],
             foreground="white",
             font=("Segoe UI Semibold", 26),
-        ).pack(anchor="w", pady=(19, 1))
+        ).pack(side="left")
+        tk.Label(
+            title_row,
+            text="尹晨俱乐部会员专用版",
+            background=COLORS["accent"],
+            foreground="white",
+            font=("Segoe UI Semibold", 10),
+            padx=10,
+            pady=4,
+        ).pack(side="left", padx=(14, 0), pady=(3, 0))
         tk.Label(
             brand,
             text="把口语创意与参考素材，整理成模型可直接使用的专业提示词",
             background=COLORS["nav"],
             foreground=COLORS["nav_muted"],
             font=("Segoe UI", 12),
-        ).pack(anchor="w")
+        ).pack(anchor="w", pady=(4, 0))
         header_actions = tk.Frame(header, background=COLORS["nav"])
-        header_actions.pack(side="right", fill="y", padx=26)
+        header_actions.pack(side="right", padx=(10, 28), pady=(18, 14))
+        action_top = tk.Frame(header_actions, background=COLORS["nav"])
+        action_top.pack(anchor="e")
         contact = tk.Label(
-            header_actions,
+            action_top,
             text="联系作者",
             background=COLORS["nav"],
             foreground="#c9c6ff",
@@ -262,21 +280,22 @@ class PromptStudio(tk.Tk):
         contact.pack(side="right")
         contact.bind("<Button-1>", lambda _event: self._open_contact_window())
         tk.Label(
-            header_actions,
+            action_top,
             text="作者：大师兄  ·",
             background=COLORS["nav"],
             foreground=COLORS["nav_muted"],
             font=("Segoe UI", 10),
-        ).pack(side="right", padx=(18, 4))
+        ).pack(side="right", padx=(0, 4))
         ttk.Button(
             header_actions,
             text="查看历史记录",
-            style="Secondary.TButton",
+            style="Header.TButton",
             command=self._open_history_window,
-        ).pack(side="right", pady=29)
+        ).pack(anchor="e", pady=(10, 0))
 
-        shell = ttk.Frame(self, padding=(24, 18, 24, 12))
-        shell.pack(fill="both", expand=True)
+        self.shell = ttk.Frame(self, padding=(24, 18, 24, 12))
+        self.shell.pack(fill="both", expand=True)
+        shell = self.shell
 
         self.tabs = ttk.Notebook(shell)
         self.tabs.pack(fill="both", expand=True)
@@ -292,6 +311,34 @@ class PromptStudio(tk.Tk):
         ttk.Label(footer, textvariable=self.status, style="Muted.TLabel").pack(side="left")
         self.footer_spec = ttk.Label(footer, text="MiniMax H3：4–15 秒 · 24 FPS · 原生立体声音频", style="Muted.TLabel")
         self.footer_spec.pack(side="right")
+
+    def _schedule_responsive_layout(self, event: tk.Event) -> None:
+        if event.widget is not self:
+            return
+        if self._layout_after_id is not None:
+            self.after_cancel(self._layout_after_id)
+        self._layout_after_id = self.after(100, self._apply_responsive_layout)
+
+    def _apply_responsive_layout(self) -> None:
+        self._layout_after_id = None
+        width = self.winfo_width()
+        next_mode = "compact" if width < 1220 else "wide"
+        if next_mode == self._layout_mode:
+            return
+        self._layout_mode = next_mode
+        if next_mode == "compact":
+            self.create_tab.columnconfigure(1, weight=0)
+            self.create_tab.rowconfigure(0, weight=1)
+            self.create_tab.rowconfigure(1, weight=1)
+            self.create_left.grid(row=0, column=0, sticky="nsew", padx=0, pady=(0, 8))
+            self.create_right.grid(row=1, column=0, sticky="nsew", padx=0, pady=(8, 0))
+            self.shell.configure(padding=(14, 12, 14, 10))
+        else:
+            self.create_tab.columnconfigure(1, weight=1)
+            self.create_tab.rowconfigure(1, weight=0)
+            self.create_left.grid(row=0, column=0, sticky="nsew", padx=(0, 8), pady=0)
+            self.create_right.grid(row=0, column=1, sticky="nsew", padx=(8, 0), pady=0)
+            self.shell.configure(padding=(24, 18, 24, 12))
 
     def _open_contact_window(self) -> None:
         if self._contact_window is not None and self._contact_window.winfo_exists():
@@ -352,6 +399,8 @@ class PromptStudio(tk.Tk):
 
         left = ttk.Frame(self.create_tab, style="Card.TFrame", padding=20)
         right = ttk.Frame(self.create_tab, style="Card.TFrame", padding=20)
+        self.create_left = left
+        self.create_right = right
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
         right.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
         left.columnconfigure(0, weight=1)
