@@ -35,14 +35,19 @@ from .validator import reorder_fields, validate_output
 
 
 COLORS = {
-    "bg": "#f4f1ea",
-    "card": "#fffdf8",
-    "ink": "#17211c",
-    "muted": "#66736b",
-    "accent": "#176b4d",
-    "accent_hover": "#0f533b",
-    "line": "#d9ded8",
-    "warning": "#9a5b13",
+    "bg": "#f3f5f9",
+    "card": "#ffffff",
+    "card_soft": "#f8fafc",
+    "ink": "#172033",
+    "muted": "#687386",
+    "accent": "#635bff",
+    "accent_hover": "#4f46e5",
+    "accent_soft": "#eeecff",
+    "nav": "#111827",
+    "nav_muted": "#aeb8ca",
+    "line": "#dde3ec",
+    "warning": "#b45309",
+    "danger": "#b42318",
 }
 
 MODE_BY_LABEL = {label: mode for mode, label in MODE_LABELS.items()}
@@ -114,8 +119,8 @@ class PromptStudio(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title("AI邪修视频提示词优化器")
-        self.geometry("1220x840")
-        self.minsize(1040, 720)
+        self.geometry("1380x900")
+        self.minsize(1120, 760)
         self.configure(bg=COLORS["bg"])
 
         settings = load_settings()
@@ -164,33 +169,83 @@ class PromptStudio(tk.Tk):
         style = ttk.Style(self)
         if "clam" in style.theme_names():
             style.theme_use("clam")
+        style.configure(".", font=("Segoe UI", 10), background=COLORS["bg"], foreground=COLORS["ink"])
         style.configure("TFrame", background=COLORS["bg"])
         style.configure("Card.TFrame", background=COLORS["card"])
-        style.configure("TLabel", background=COLORS["bg"], foreground=COLORS["ink"], font=("Segoe UI", 10))
-        style.configure("Card.TLabel", background=COLORS["card"], foreground=COLORS["ink"], font=("Segoe UI", 10))
-        style.configure("Title.TLabel", background=COLORS["bg"], foreground=COLORS["ink"], font=("Segoe UI Semibold", 22))
+        style.configure("Soft.TFrame", background=COLORS["card_soft"])
+        style.configure("TLabel", background=COLORS["bg"], foreground=COLORS["ink"])
+        style.configure("Card.TLabel", background=COLORS["card"], foreground=COLORS["ink"])
+        style.configure("Title.TLabel", background=COLORS["bg"], foreground=COLORS["ink"], font=("Segoe UI Semibold", 24))
+        style.configure("CardTitle.TLabel", background=COLORS["card"], foreground=COLORS["ink"], font=("Segoe UI Semibold", 13))
+        style.configure("Section.TLabel", background=COLORS["card"], foreground=COLORS["ink"], font=("Segoe UI Semibold", 11))
         style.configure("Muted.TLabel", background=COLORS["bg"], foreground=COLORS["muted"], font=("Segoe UI", 10))
-        style.configure("Accent.TButton", font=("Segoe UI Semibold", 10), foreground="white", background=COLORS["accent"], padding=(16, 10))
-        style.map("Accent.TButton", background=[("active", COLORS["accent_hover"]), ("disabled", "#93a39a")])
-        style.configure("TNotebook", background=COLORS["bg"], borderwidth=0)
-        style.configure("TNotebook.Tab", font=("Segoe UI Semibold", 10), padding=(14, 9))
+        style.configure("CardMuted.TLabel", background=COLORS["card"], foreground=COLORS["muted"], font=("Segoe UI", 9))
+        style.configure("Accent.TButton", font=("Segoe UI Semibold", 10), foreground="white", background=COLORS["accent"], borderwidth=0, padding=(18, 11))
+        style.map("Accent.TButton", background=[("active", COLORS["accent_hover"]), ("disabled", "#aaa7d7")])
+        style.configure("Secondary.TButton", background=COLORS["card"], foreground=COLORS["ink"], bordercolor=COLORS["line"], padding=(14, 9))
+        style.map("Secondary.TButton", background=[("active", COLORS["card_soft"])])
+        style.configure("Danger.TButton", background=COLORS["card"], foreground=COLORS["danger"], bordercolor=COLORS["line"], padding=(12, 8))
+        style.map("Danger.TButton", background=[("active", "#fff1f0")])
+        style.configure("TNotebook", background=COLORS["bg"], borderwidth=0, tabmargins=(0, 0, 0, 0))
+        style.configure("TNotebook.Tab", font=("Segoe UI Semibold", 10), padding=(18, 11), background="#e6e9f0", foreground=COLORS["muted"])
+        style.map("TNotebook.Tab", background=[("selected", COLORS["card"])], foreground=[("selected", COLORS["accent"])])
+        style.configure("TCombobox", padding=(8, 7), fieldbackground=COLORS["card"], background=COLORS["card"], bordercolor=COLORS["line"], arrowcolor=COLORS["muted"])
+        style.map("TCombobox", bordercolor=[("focus", COLORS["accent"])], fieldbackground=[("readonly", COLORS["card"])])
+        style.configure("TEntry", padding=(9, 8), fieldbackground=COLORS["card"], bordercolor=COLORS["line"])
+        style.map("TEntry", bordercolor=[("focus", COLORS["accent"])])
+        style.configure("Treeview", rowheight=31, background=COLORS["card"], fieldbackground=COLORS["card"], foreground=COLORS["ink"], bordercolor=COLORS["line"])
+        style.map("Treeview", background=[("selected", COLORS["accent_soft"])], foreground=[("selected", COLORS["accent_hover"])])
+        style.configure("Treeview.Heading", background=COLORS["card_soft"], foreground=COLORS["muted"], font=("Segoe UI Semibold", 9), padding=(8, 8), relief="flat")
+        style.configure("TLabelframe", background=COLORS["card"], bordercolor=COLORS["line"], relief="solid")
+        style.configure("TLabelframe.Label", background=COLORS["card"], foreground=COLORS["muted"], font=("Segoe UI Semibold", 9))
+        style.configure("TCheckbutton", background=COLORS["card"], foreground=COLORS["ink"], padding=(2, 3))
+        style.configure("Horizontal.TProgressbar", background=COLORS["accent"], troughcolor=COLORS["accent_soft"], borderwidth=0)
 
     def _build_ui(self) -> None:
-        shell = ttk.Frame(self, padding=20)
-        shell.pack(fill="both", expand=True)
-        header = ttk.Frame(shell)
+        header = tk.Frame(self, background=COLORS["nav"], height=100)
         header.pack(fill="x")
-        ttk.Label(header, text="AI邪修视频提示词优化器", style="Title.TLabel").pack(side="left")
-        ttk.Label(header, text="作者：大师兄    微信：1921515", style="Muted.TLabel").pack(side="right", anchor="s", pady=(9, 0))
-        ttk.Button(header, text="历史记录", command=self._open_history_window).pack(side="right", padx=(0, 14), pady=(4, 0))
-        ttk.Label(shell, text="独立优化 MiniMax H3 与 Seedance 2.0 提示词；视觉模型只理解文字、图片和视频，不负责生成视频。", style="Muted.TLabel").pack(anchor="w", pady=(2, 14))
+        header.pack_propagate(False)
+        brand = tk.Frame(header, background=COLORS["nav"])
+        brand.pack(side="left", fill="y", padx=28)
+        tk.Label(
+            brand,
+            text="AI邪修视频提示词优化器",
+            background=COLORS["nav"],
+            foreground="white",
+            font=("Segoe UI Semibold", 22),
+        ).pack(anchor="w", pady=(19, 1))
+        tk.Label(
+            brand,
+            text="把口语创意与参考素材，整理成模型可直接使用的专业提示词",
+            background=COLORS["nav"],
+            foreground=COLORS["nav_muted"],
+            font=("Segoe UI", 10),
+        ).pack(anchor="w")
+        header_actions = tk.Frame(header, background=COLORS["nav"])
+        header_actions.pack(side="right", fill="y", padx=26)
+        tk.Label(
+            header_actions,
+            text="作者：大师兄  ·  微信：1921515",
+            background=COLORS["nav"],
+            foreground=COLORS["nav_muted"],
+            font=("Segoe UI", 9),
+        ).pack(side="right", padx=(18, 0))
+        ttk.Button(
+            header_actions,
+            text="查看历史记录",
+            style="Secondary.TButton",
+            command=self._open_history_window,
+        ).pack(side="right", pady=29)
+
+        shell = ttk.Frame(self, padding=(24, 18, 24, 12))
+        shell.pack(fill="both", expand=True)
 
         self.tabs = ttk.Notebook(shell)
         self.tabs.pack(fill="both", expand=True)
-        self.create_tab = ttk.Frame(self.tabs, padding=14)
-        self.settings_tab = ttk.Frame(self.tabs, padding=18)
-        self.tabs.add(self.create_tab, text="创作")
-        self.tabs.add(self.settings_tab, text="提示词模型设置")
+        self.create_tab = ttk.Frame(self.tabs, padding=(0, 16, 0, 0))
+        self.settings_tab = ttk.Frame(self.tabs, padding=(0, 16, 0, 0))
+        self.tabs.add(self.create_tab, text="创作工作台")
+        self.tabs.add(self.settings_tab, text="模型与 API 设置")
         self._build_create_tab()
         self._build_settings_tab()
 
@@ -205,18 +260,24 @@ class PromptStudio(tk.Tk):
         self.create_tab.columnconfigure(1, weight=1)
         self.create_tab.rowconfigure(0, weight=1)
 
-        left = ttk.Frame(self.create_tab, style="Card.TFrame", padding=16)
-        right = ttk.Frame(self.create_tab, style="Card.TFrame", padding=16)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
-        right.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
+        left = ttk.Frame(self.create_tab, style="Card.TFrame", padding=20)
+        right = ttk.Frame(self.create_tab, style="Card.TFrame", padding=20)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        right.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
         left.columnconfigure(0, weight=1)
-        left.rowconfigure(10, weight=1)
+        left.rowconfigure(12, weight=1)
         right.columnconfigure(0, weight=1)
         right.rowconfigure(1, weight=1)
 
-        ttk.Label(left, text="1. 选择目标模型与能力", style="Card.TLabel", font=("Segoe UI Semibold", 12)).grid(row=0, column=0, sticky="w")
+        ttk.Label(left, text="创作输入", style="CardTitle.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            left,
+            text="选择模型和能力，写下你的创意，再添加模型需要理解的参考素材。",
+            style="CardMuted.TLabel",
+        ).grid(row=1, column=0, sticky="w", pady=(2, 16))
+        ttk.Label(left, text="01  模型与生成能力", style="Section.TLabel").grid(row=2, column=0, sticky="w")
         target_row = ttk.Frame(left, style="Card.TFrame")
-        target_row.grid(row=1, column=0, sticky="ew", pady=(7, 4))
+        target_row.grid(row=3, column=0, sticky="ew", pady=(8, 5))
         target_row.columnconfigure(0, weight=1)
         target_row.columnconfigure(1, weight=1)
         target_box = ttk.Combobox(target_row, state="readonly", textvariable=self.target, values=("MiniMax H3", "Seedance 2.0"))
@@ -226,10 +287,10 @@ class PromptStudio(tk.Tk):
         self.mode_box.grid(row=0, column=1, sticky="ew", padx=(4, 0))
         self.mode_box.bind("<<ComboboxSelected>>", lambda _event: self._on_mode_changed())
         self.mode_help = ttk.Label(left, style="Card.TLabel", foreground=COLORS["muted"], wraplength=490)
-        self.mode_help.grid(row=2, column=0, sticky="w", pady=(0, 12))
+        self.mode_help.grid(row=4, column=0, sticky="w", pady=(0, 14))
 
         settings_row = ttk.Frame(left, style="Card.TFrame")
-        settings_row.grid(row=3, column=0, sticky="ew")
+        settings_row.grid(row=5, column=0, sticky="ew")
         ttk.Label(settings_row, text="时长（秒）", style="Card.TLabel").pack(side="left")
         self.duration_box = ttk.Combobox(settings_row, state="readonly", width=8, textvariable=self.duration, values=tuple(str(value) for value in range(4, 16)))
         self.duration_box.pack(side="left", padx=(7, 20))
@@ -237,14 +298,14 @@ class PromptStudio(tk.Tk):
         ttk.Combobox(settings_row, state="readonly", width=8, textvariable=self.aspect, values=("21:9", "16:9", "4:3", "1:1", "3:4", "9:16")).pack(side="left", padx=7)
 
         control_row = ttk.Frame(left, style="Card.TFrame")
-        control_row.grid(row=4, column=0, sticky="ew", pady=(10, 0))
+        control_row.grid(row=6, column=0, sticky="ew", pady=(10, 0))
         ttk.Label(control_row, text="改写强度", style="Card.TLabel").pack(side="left")
         ttk.Combobox(control_row, state="readonly", width=10, textvariable=self.rewrite_mode, values=tuple(REWRITE_LABELS)).pack(side="left", padx=(7, 20))
         ttk.Label(control_row, text="镜头数", style="Card.TLabel").pack(side="left")
         ttk.Combobox(control_row, state="readonly", width=7, textvariable=self.shot_count, values=("AUTO",) + tuple(str(value) for value in range(1, 21))).pack(side="left", padx=7)
 
         self.seedance_controls = ttk.Frame(left, style="Card.TFrame")
-        self.seedance_controls.grid(row=5, column=0, sticky="ew", pady=(8, 0))
+        self.seedance_controls.grid(row=7, column=0, sticky="ew", pady=(8, 0))
         ttk.Label(self.seedance_controls, text="语言", style="Card.TLabel").pack(side="left")
         ttk.Combobox(self.seedance_controls, state="readonly", width=7, textvariable=self.output_language, values=("中文", "English")).pack(side="left", padx=(5, 10))
         ttk.Label(self.seedance_controls, text="结构", style="Card.TLabel").pack(side="left")
@@ -253,7 +314,7 @@ class PromptStudio(tk.Tk):
         ttk.Combobox(self.seedance_controls, state="readonly", width=9, textvariable=self.subtitle_policy, values=("AUTO", "不要字幕", "需要字幕", "保留原要求")).pack(side="left", padx=5)
 
         self.seedance_controls_2 = ttk.Frame(left, style="Card.TFrame")
-        self.seedance_controls_2.grid(row=6, column=0, sticky="ew", pady=(8, 0))
+        self.seedance_controls_2.grid(row=8, column=0, sticky="ew", pady=(8, 0))
         ttk.Label(self.seedance_controls_2, text="稳定性", style="Card.TLabel").pack(side="left")
         ttk.Combobox(self.seedance_controls_2, state="readonly", width=8, textvariable=self.stability, values=("AUTO", "精简", "强约束")).pack(side="left", padx=5)
         ttk.Label(
@@ -263,19 +324,35 @@ class PromptStudio(tk.Tk):
             foreground=COLORS["muted"],
         ).pack(side="left", padx=(16, 0))
 
-        ttk.Label(left, text="2. 用口语描述你想要的视频", style="Card.TLabel", font=("Segoe UI Semibold", 12)).grid(row=7, column=0, sticky="w", pady=(16, 7))
-        self.description = tk.Text(left, height=9, wrap="word", relief="solid", borderwidth=1, font=("Segoe UI", 10), undo=True)
-        self.description.grid(row=8, column=0, sticky="ew")
+        ttk.Label(left, text="02  用口语描述目标视频", style="Section.TLabel").grid(row=9, column=0, sticky="w", pady=(18, 8))
+        self.description = tk.Text(
+            left,
+            height=8,
+            wrap="word",
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=1,
+            highlightbackground=COLORS["line"],
+            highlightcolor=COLORS["accent"],
+            background=COLORS["card_soft"],
+            foreground=COLORS["ink"],
+            insertbackground=COLORS["accent"],
+            padx=12,
+            pady=10,
+            font=("Segoe UI", 10),
+            undo=True,
+        )
+        self.description.grid(row=10, column=0, sticky="ew")
         self.description.insert("1.0", "示例：雨夜的便利店门口，一个女孩撑开透明雨伞，镜头缓慢后拉。不要旁白，只有雨声和轻柔钢琴。")
 
         asset_head = ttk.Frame(left, style="Card.TFrame")
-        asset_head.grid(row=9, column=0, sticky="ew", pady=(16, 7))
-        ttk.Label(asset_head, text="3. 添加参考素材并说明用途", style="Card.TLabel", font=("Segoe UI Semibold", 12)).pack(side="left")
-        ttk.Button(asset_head, text="添加", command=self._add_assets).pack(side="right")
-        ttk.Button(asset_head, text="删除", command=self._remove_asset).pack(side="right", padx=6)
+        asset_head.grid(row=11, column=0, sticky="ew", pady=(18, 8))
+        ttk.Label(asset_head, text="03  参考素材与用途", style="Section.TLabel").pack(side="left")
+        ttk.Button(asset_head, text="＋ 添加素材", style="Secondary.TButton", command=self._add_assets).pack(side="right")
+        ttk.Button(asset_head, text="删除", style="Danger.TButton", command=self._remove_asset).pack(side="right", padx=7)
 
         assets_frame = ttk.Frame(left, style="Card.TFrame")
-        assets_frame.grid(row=10, column=0, sticky="nsew")
+        assets_frame.grid(row=12, column=0, sticky="nsew")
         assets_frame.columnconfigure(0, weight=1)
         assets_frame.rowconfigure(0, weight=1)
         self.asset_list = ttk.Treeview(assets_frame, columns=("label", "file", "note"), show="headings", height=5, selectmode="browse")
@@ -341,13 +418,28 @@ class PromptStudio(tk.Tk):
         self._layout_purpose_controls(None)
         self._set_purpose_controls_enabled(False)
 
-        self.output_title = ttk.Label(right, text="4. MiniMax H3 规范提示词", style="Card.TLabel", font=("Segoe UI Semibold", 12))
+        self.output_title = ttk.Label(right, text="MiniMax H3 规范提示词", style="CardTitle.TLabel")
         self.output_title.grid(row=0, column=0, sticky="w")
         output_frame = ttk.Frame(right, style="Card.TFrame")
         output_frame.grid(row=1, column=0, sticky="nsew", pady=(7, 10))
         output_frame.rowconfigure(0, weight=1)
         output_frame.columnconfigure(0, weight=1)
-        self.output = tk.Text(output_frame, wrap="word", relief="solid", borderwidth=1, font=("Consolas", 10), undo=True)
+        self.output = tk.Text(
+            output_frame,
+            wrap="word",
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=1,
+            highlightbackground=COLORS["line"],
+            highlightcolor=COLORS["accent"],
+            background=COLORS["card_soft"],
+            foreground=COLORS["ink"],
+            insertbackground=COLORS["accent"],
+            padx=14,
+            pady=12,
+            font=("Cascadia Mono", 10),
+            undo=True,
+        )
         self.output.grid(row=0, column=0, sticky="nsew")
         self.progress_overlay = ttk.Frame(output_frame, style="Card.TFrame", padding=24)
         self.progress_message = ttk.Label(
@@ -368,19 +460,30 @@ class PromptStudio(tk.Tk):
         button_row = ttk.Frame(right, style="Card.TFrame")
         button_row.grid(row=2, column=0, sticky="ew")
         self.generate_button = ttk.Button(button_row, text="生成规范提示词", style="Accent.TButton", command=self._generate)
-        self.generate_button.pack(side="left")
-        ttk.Button(button_row, text="复制结果", command=self._copy_output).pack(side="left", padx=8)
-        ttk.Button(button_row, text="保存为 TXT", command=self._save_output).pack(side="left")
+        self.generate_button.pack(side="right")
+        ttk.Button(button_row, text="复制提示词", style="Secondary.TButton", command=self._copy_output).pack(side="right", padx=8)
+        ttk.Button(button_row, text="导出 TXT", style="Secondary.TButton", command=self._save_output).pack(side="right")
 
     def _build_settings_tab(self) -> None:
-        self.settings_tab.columnconfigure(1, weight=1)
-        ttk.Label(self.settings_tab, text="提示词模型供应商").grid(row=0, column=0, sticky="w", pady=8)
-        provider_box = ttk.Combobox(self.settings_tab, state="readonly", textvariable=self.provider, values=PROVIDERS)
-        provider_box.grid(row=0, column=1, sticky="ew", padx=(12, 0), pady=8)
+        self.settings_tab.columnconfigure(0, weight=1)
+        self.settings_tab.rowconfigure(0, weight=1)
+        card = ttk.Frame(self.settings_tab, style="Card.TFrame", padding=28)
+        card.grid(row=0, column=0, sticky="n", pady=8)
+        card.columnconfigure(1, weight=1)
+        card.configure(width=820)
+        ttk.Label(card, text="模型连接设置", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(
+            card,
+            text="选择负责理解文字、图片和视频的视觉模型服务。这里不会调用视频生成接口。",
+            style="CardMuted.TLabel",
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(3, 20))
+        ttk.Label(card, text="提示词模型供应商", style="Card.TLabel").grid(row=2, column=0, sticky="w", pady=9)
+        provider_box = ttk.Combobox(card, state="readonly", width=56, textvariable=self.provider, values=PROVIDERS)
+        provider_box.grid(row=2, column=1, sticky="ew", padx=(18, 0), pady=9)
         provider_box.bind("<<ComboboxSelected>>", lambda _event: self._on_provider_changed())
-        ttk.Label(self.settings_tab, text="供应商 API Key").grid(row=1, column=0, sticky="w", pady=8)
-        api_key_row = ttk.Frame(self.settings_tab)
-        api_key_row.grid(row=1, column=1, sticky="ew", padx=(12, 0), pady=8)
+        ttk.Label(card, text="供应商 API Key", style="Card.TLabel").grid(row=3, column=0, sticky="w", pady=9)
+        api_key_row = ttk.Frame(card, style="Card.TFrame")
+        api_key_row.grid(row=3, column=1, sticky="ew", padx=(18, 0), pady=9)
         api_key_row.columnconfigure(0, weight=1)
         self.api_key_entry = ttk.Entry(api_key_row, textvariable=self.api_key, show="•")
         self.api_key_entry.grid(row=0, column=0, sticky="ew")
@@ -389,19 +492,23 @@ class PromptStudio(tk.Tk):
             text="记住 API Key",
             variable=self.remember_api_key,
         ).grid(row=0, column=1, padx=(12, 0))
-        ttk.Label(self.settings_tab, text="OpenAI Base URL").grid(row=2, column=0, sticky="w", pady=8)
-        self.base_url_entry = ttk.Entry(self.settings_tab, textvariable=self.base_url)
-        self.base_url_entry.grid(row=2, column=1, sticky="ew", padx=(12, 0), pady=8)
-        ttk.Label(self.settings_tab, text="视觉模型 ID").grid(row=3, column=0, sticky="w", pady=8)
-        self.model_entry = ttk.Entry(self.settings_tab, textvariable=self.model)
-        self.model_entry.grid(row=3, column=1, sticky="ew", padx=(12, 0), pady=8)
+        ttk.Label(card, text="OpenAI Base URL", style="Card.TLabel").grid(row=4, column=0, sticky="w", pady=9)
+        self.base_url_entry = ttk.Entry(card, textvariable=self.base_url)
+        self.base_url_entry.grid(row=4, column=1, sticky="ew", padx=(18, 0), pady=9)
+        ttk.Label(card, text="视觉模型 ID", style="Card.TLabel").grid(row=5, column=0, sticky="w", pady=9)
+        self.model_entry = ttk.Entry(card, textvariable=self.model)
+        self.model_entry.grid(row=5, column=1, sticky="ew", padx=(18, 0), pady=9)
         self.provider_help = ttk.Label(
-            self.settings_tab,
-            wraplength=760,
+            card,
+            style="CardMuted.TLabel",
+            wraplength=730,
             foreground=COLORS["muted"],
         )
-        self.provider_help.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 14))
-        ttk.Button(self.settings_tab, text="保存设置", command=self._save_settings).grid(row=5, column=0, columnspan=2, sticky="w")
+        self.provider_help.grid(row=6, column=0, columnspan=2, sticky="w", pady=(14, 20))
+        action_row = ttk.Frame(card, style="Card.TFrame")
+        action_row.grid(row=7, column=0, columnspan=2, sticky="ew")
+        ttk.Label(action_row, text="API Key 可安全保存到系统凭据库。", style="CardMuted.TLabel").pack(side="left")
+        ttk.Button(action_row, text="保存连接设置", style="Accent.TButton", command=self._save_settings).pack(side="right")
         self._on_provider_changed()
         self._load_saved_api_key()
 
@@ -429,7 +536,7 @@ class PromptStudio(tk.Tk):
                 self.duration.set("6")
             self.seedance_controls.grid_remove()
             self.seedance_controls_2.grid_remove()
-            self.output_title.configure(text="4. MiniMax H3 规范提示词")
+            self.output_title.configure(text="MiniMax H3 规范提示词")
             self.footer_spec.configure(text="MiniMax H3：4–15 秒 · 24 FPS · 原生立体声音频")
         else:
             self.mode_box.configure(values=list(SEEDANCE_LABELS.values()))
@@ -438,7 +545,7 @@ class PromptStudio(tk.Tk):
             self.duration.set("AUTO")
             self.seedance_controls.grid()
             self.seedance_controls_2.grid()
-            self.output_title.configure(text="4. Seedance 2.0 规范提示词")
+            self.output_title.configure(text="Seedance 2.0 规范提示词")
             self.footer_spec.configure(text="Seedance 2.0：文字 / 图片 / 视频多模态提示词")
         self.status.set(f"已切换到 {selected_target}，参数和生成结果彼此独立")
         self._on_mode_changed()
