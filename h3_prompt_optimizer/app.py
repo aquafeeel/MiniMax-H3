@@ -18,6 +18,7 @@ from .client import (
     ProviderConfig,
 )
 from .config import load_settings, save_settings
+from .history import HistoryRecord, HistoryStore
 from .modes import IMAGE_SUFFIXES, MODE_LABELS, MODE_SPECS, VIDEO_SUFFIXES, Mode, media_kind, validate_inputs
 from .prompt_builder import build_system_prompt, build_user_prompt
 from .preview import HOVER_PREVIEW_SIZE, THUMBNAIL_SIZE, load_media_preview, open_media
@@ -147,6 +148,9 @@ class PromptStudio(tk.Tk):
         self._result_queue: queue.Queue[tuple[str, object]] = queue.Queue()
         self._output_cache = {"MiniMax H3": "", "Seedance 2.0": ""}
         self._active_output_target = self.target.get()
+        self.history_store = HistoryStore()
+        self._history_window: tk.Toplevel | None = None
+        self._history_items: dict[str, str] = {}
 
         self._configure_styles()
         self._build_ui()
@@ -175,6 +179,7 @@ class PromptStudio(tk.Tk):
         header.pack(fill="x")
         ttk.Label(header, text="AI邪修视频提示词优化器", style="Title.TLabel").pack(side="left")
         ttk.Label(header, text="作者：大师兄    微信：1921515", style="Muted.TLabel").pack(side="right", anchor="s", pady=(9, 0))
+        ttk.Button(header, text="历史记录", command=self._open_history_window).pack(side="right", padx=(0, 14), pady=(4, 0))
         ttk.Label(shell, text="独立优化 MiniMax H3 与 Seedance 2.0 提示词；视觉模型只理解文字、图片和视频，不负责生成视频。", style="Muted.TLabel").pack(anchor="w", pady=(2, 14))
 
         self.tabs = ttk.Notebook(shell)
@@ -736,6 +741,7 @@ class PromptStudio(tk.Tk):
         is_h3 = self.target.get() == "MiniMax H3"
         target_name = self.target.get()
         mode = self._selected_mode() if is_h3 else self._selected_seedance_mode()
+        mode_name = MODE_LABELS[mode] if is_h3 else SEEDANCE_TITLES[mode]
         errors = validate_inputs(mode, duration, self.assets) if is_h3 else validate_seedance_inputs(mode, duration, self.assets)
         if errors:
             messagebox.showerror("输入不符合目标模型规格", "\n".join(f"• {item}" for item in errors))
@@ -764,13 +770,17 @@ class PromptStudio(tk.Tk):
         self._show_generation_progress()
         threading.Thread(
             target=self._run_request,
-            args=(config, system_prompt, user_prompt, list(self.assets), mode, duration, label_style, is_h3, target_name),
+            args=(
+                config, system_prompt, user_prompt, list(self.assets), mode, duration, label_style, is_h3,
+                target_name, mode_name, description, self.duration.get(), self.aspect.get(),
+            ),
             daemon=True,
         ).start()
 
     def _run_request(
         self, config: ProviderConfig, system_prompt: str, user_prompt: str, assets: list[Path],
         mode: Mode | SeedanceMode, duration: int, label_style: str, is_h3: bool, target_name: str,
+        mode_name: str, description: str, duration_label: str, aspect_ratio: str,
     ) -> None:
         try:
             result = PromptLLMClient(config).optimize(system_prompt, user_prompt, assets, label_style)
@@ -781,7 +791,8 @@ class PromptStudio(tk.Tk):
                 warnings = []
                 if any(marker in result for marker in ("integrated_multimodal_description:", "subject_definitions:", "[Shot 1]")):
                     warnings.append("输出疑似混入 MiniMax H3 格式，请重新生成。")
-            self._result_queue.put(("success", (target_name, result, warnings)))
+            history_context = (mode_name, description, duration_label, aspect_ratio)
+            self._result_queue.put(("success", (target_name, result, warnings, history_context)))
         except (APIError, OSError, ValueError) as exc:
             self._result_queue.put(("error", (target_name, str(exc))))
 
@@ -794,8 +805,17 @@ class PromptStudio(tk.Tk):
         self.generate_button.configure(state="normal")
         self._hide_generation_progress()
         if kind == "success":
-            target_name, result, warnings = payload
+            target_name, result, warnings, history_context = payload
+            mode_name, description, duration_label, aspect_ratio = history_context
             self._output_cache[target_name] = result
+            history_error = ""
+            try:
+                self.history_store.add(
+                    target_name, mode_name, description, result, duration_label, aspect_ratio
+                )
+                self._refresh_history_list()
+            except OSError as exc:
+                history_error = str(exc)
             if self.target.get() == target_name:
                 self.output.delete("1.0", "end")
                 self.output.insert("1.0", result)
@@ -805,6 +825,8 @@ class PromptStudio(tk.Tk):
             else:
                 suffix = "；切回该模型即可查看" if self.target.get() != target_name else ""
                 self.status.set(f"{target_name} 已生成并通过本地格式校验{suffix}")
+            if history_error:
+                messagebox.showwarning("历史记录保存失败", f"提示词已生成，但无法写入本地历史记录：\n{history_error}")
         else:
             target_name, error = payload
             self.status.set(f"{target_name} 生成失败")
@@ -827,6 +849,204 @@ class PromptStudio(tk.Tk):
             self.clipboard_clear()
             self.clipboard_append(value)
             self.status.set("提示词已复制")
+
+    def _open_history_window(self) -> None:
+        if self._history_window is not None and self._history_window.winfo_exists():
+            self._history_window.deiconify()
+            self._history_window.lift()
+            self._history_window.focus_force()
+            self._refresh_history_list()
+            return
+
+        window = tk.Toplevel(self)
+        self._history_window = window
+        window.title("提示词历史记录")
+        window.geometry("1060x660")
+        window.minsize(860, 520)
+        window.configure(bg=COLORS["bg"])
+        window.transient(self)
+        window.protocol("WM_DELETE_WINDOW", self._close_history_window)
+
+        shell = ttk.Frame(window, padding=18)
+        shell.pack(fill="both", expand=True)
+        ttk.Label(shell, text="提示词历史记录", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(
+            shell,
+            text="历史记录仅保存在本机；可搜索原始描述或提示词正文。",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(0, 14))
+
+        filters = ttk.Frame(shell)
+        filters.pack(fill="x", pady=(0, 10))
+        self.history_keyword = tk.StringVar(value="")
+        self.history_target = tk.StringVar(value="全部模型")
+        self.history_sort = tk.StringVar(value="最新优先")
+        ttk.Label(filters, text="关键词").pack(side="left")
+        search_entry = ttk.Entry(filters, textvariable=self.history_keyword, width=34)
+        search_entry.pack(side="left", padx=(7, 16))
+        search_entry.bind("<Return>", lambda _event: self._refresh_history_list())
+        ttk.Label(filters, text="模型").pack(side="left")
+        target_box = ttk.Combobox(
+            filters,
+            state="readonly",
+            width=14,
+            textvariable=self.history_target,
+            values=("全部模型", "MiniMax H3", "Seedance 2.0"),
+        )
+        target_box.pack(side="left", padx=(7, 16))
+        target_box.bind("<<ComboboxSelected>>", lambda _event: self._refresh_history_list())
+        ttk.Label(filters, text="日期排序").pack(side="left")
+        sort_box = ttk.Combobox(
+            filters,
+            state="readonly",
+            width=10,
+            textvariable=self.history_sort,
+            values=("最新优先", "最早优先"),
+        )
+        sort_box.pack(side="left", padx=7)
+        sort_box.bind("<<ComboboxSelected>>", lambda _event: self._refresh_history_list())
+        ttk.Button(filters, text="搜索", command=self._refresh_history_list).pack(side="left", padx=(8, 0))
+        ttk.Button(filters, text="重置", command=self._reset_history_filters).pack(side="left", padx=7)
+
+        table_frame = ttk.Frame(shell, style="Card.TFrame", padding=8)
+        table_frame.pack(fill="both", expand=True)
+        table_frame.columnconfigure(0, weight=1)
+        table_frame.rowconfigure(0, weight=1)
+        self.history_list = ttk.Treeview(
+            table_frame,
+            columns=("time", "target", "mode", "description"),
+            show="headings",
+            selectmode="browse",
+        )
+        self.history_list.heading("time", text="生成日期")
+        self.history_list.heading("target", text="模型")
+        self.history_list.heading("mode", text="能力")
+        self.history_list.heading("description", text="原始描述")
+        self.history_list.column("time", width=155, stretch=False)
+        self.history_list.column("target", width=120, stretch=False)
+        self.history_list.column("mode", width=135, stretch=False)
+        self.history_list.column("description", width=490, stretch=True)
+        self.history_list.grid(row=0, column=0, sticky="nsew")
+        self.history_list.bind("<Double-1>", lambda _event: self._show_selected_history())
+        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.history_list.yview)
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        self.history_list.configure(yscrollcommand=scrollbar.set)
+
+        buttons = ttk.Frame(shell)
+        buttons.pack(fill="x", pady=(10, 0))
+        self.history_count = ttk.Label(buttons, style="Muted.TLabel")
+        self.history_count.pack(side="left")
+        ttk.Button(buttons, text="关闭", command=self._close_history_window).pack(side="right")
+        ttk.Button(buttons, text="复制所选提示词", command=self._copy_selected_history).pack(side="right", padx=8)
+        ttk.Button(buttons, text="查看详情", style="Accent.TButton", command=self._show_selected_history).pack(side="right")
+
+        self._refresh_history_list()
+        search_entry.focus_set()
+
+    def _close_history_window(self) -> None:
+        if self._history_window is not None:
+            self._history_window.destroy()
+            self._history_window = None
+        self._history_items.clear()
+
+    def _reset_history_filters(self) -> None:
+        self.history_keyword.set("")
+        self.history_target.set("全部模型")
+        self.history_sort.set("最新优先")
+        self._refresh_history_list()
+
+    def _refresh_history_list(self) -> None:
+        if self._history_window is None or not self._history_window.winfo_exists():
+            return
+        for item in self.history_list.get_children():
+            self.history_list.delete(item)
+        self._history_items.clear()
+        records = self.history_store.search(
+            self.history_keyword.get(),
+            self.history_target.get(),
+            self.history_sort.get() == "最新优先",
+        )
+        for record in records:
+            summary = " ".join(record.description.split())
+            if len(summary) > 100:
+                summary = f"{summary[:97]}…"
+            item = self.history_list.insert(
+                "",
+                "end",
+                values=(record.display_time, record.target, record.mode, summary),
+            )
+            self._history_items[item] = record.record_id
+        self.history_count.configure(text=f"共 {len(records)} 条记录")
+
+    def _selected_history_record(self) -> HistoryRecord | None:
+        if self._history_window is None or not self._history_window.winfo_exists():
+            return None
+        selected = self.history_list.selection()
+        if not selected:
+            messagebox.showinfo("请选择记录", "请先在历史记录列表中选择一条记录。", parent=self._history_window)
+            return None
+        record_id = self._history_items.get(selected[0], "")
+        return self.history_store.get(record_id)
+
+    def _copy_selected_history(self) -> None:
+        record = self._selected_history_record()
+        if record is None:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(record.prompt)
+        self.status.set("历史提示词已复制")
+
+    def _show_selected_history(self) -> None:
+        record = self._selected_history_record()
+        if record is None:
+            return
+        detail = tk.Toplevel(self._history_window)
+        detail.title(f"历史提示词详情 · {record.target}")
+        detail.geometry("850x650")
+        detail.minsize(700, 520)
+        detail.transient(self._history_window)
+        detail.grab_set()
+
+        shell = ttk.Frame(detail, padding=18)
+        shell.pack(fill="both", expand=True)
+        ttk.Label(shell, text=f"{record.target} · {record.mode}", style="Title.TLabel").pack(anchor="w")
+        duration_text = "自动" if record.duration == "AUTO" else f"{record.duration} 秒"
+        metadata = f"生成时间：{record.display_time}    时长：{duration_text}    画幅：{record.aspect_ratio}"
+        ttk.Label(shell, text=metadata, style="Muted.TLabel").pack(anchor="w", pady=(2, 14))
+
+        ttk.Label(shell, text="原始描述", font=("Segoe UI Semibold", 11)).pack(anchor="w")
+        description = tk.Text(shell, height=6, wrap="word", relief="solid", borderwidth=1, font=("Segoe UI", 10))
+        description.pack(fill="x", pady=(6, 14))
+        description.insert("1.0", record.description)
+        description.configure(state="disabled")
+
+        ttk.Label(shell, text="生成的规范提示词", font=("Segoe UI Semibold", 11)).pack(anchor="w")
+        prompt_frame = ttk.Frame(shell)
+        prompt_frame.pack(fill="both", expand=True, pady=(6, 12))
+        prompt_frame.columnconfigure(0, weight=1)
+        prompt_frame.rowconfigure(0, weight=1)
+        prompt = tk.Text(prompt_frame, wrap="word", relief="solid", borderwidth=1, font=("Consolas", 10))
+        prompt.grid(row=0, column=0, sticky="nsew")
+        prompt_scrollbar = ttk.Scrollbar(prompt_frame, orient="vertical", command=prompt.yview)
+        prompt_scrollbar.grid(row=0, column=1, sticky="ns")
+        prompt.configure(yscrollcommand=prompt_scrollbar.set)
+        prompt.insert("1.0", record.prompt)
+        prompt.configure(state="disabled")
+
+        buttons = ttk.Frame(shell)
+        buttons.pack(fill="x")
+        ttk.Button(buttons, text="关闭", command=detail.destroy).pack(side="right")
+        ttk.Button(
+            buttons,
+            text="复制该提示词",
+            style="Accent.TButton",
+            command=lambda: self._copy_history_record(record),
+        ).pack(side="right", padx=8)
+
+    def _copy_history_record(self, record: HistoryRecord) -> None:
+        self.clipboard_clear()
+        self.clipboard_append(record.prompt)
+        self.status.set("历史提示词已复制")
 
     def _save_output(self) -> None:
         value = self.output.get("1.0", "end-1c").strip()
