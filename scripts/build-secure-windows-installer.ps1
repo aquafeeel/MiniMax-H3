@@ -7,6 +7,7 @@ $stageDir = Join-Path $buildRoot "installer-stage"
 $releaseDir = Join-Path $projectRoot "dist"
 $payloadZip = Join-Path $stageDir "payload.zip"
 $installerPath = Join-Path $releaseDir "AI邪修视频提示词优化器-会员专用版-Setup.exe"
+$iconPath = Join-Path $projectRoot "h3_prompt_optimizer\resources\app-icon.ico"
 
 Set-Location $projectRoot
 python -m pip install --upgrade nuitka ordered-set zstandard pillow imageio-ffmpeg keyring
@@ -15,6 +16,7 @@ python -m nuitka `
     --assume-yes-for-downloads `
     --python-flag=-m `
     --windows-console-mode=disable `
+    "--windows-icon-from-ico=$iconPath" `
     --enable-plugin=tk-inter `
     --include-package=keyring `
     --include-package-data=h3_prompt_optimizer `

@@ -16,6 +16,7 @@ try {
     $desktopShortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "$appName.lnk"))
     $desktopShortcut.TargetPath = $exePath
     $desktopShortcut.WorkingDirectory = $installDir
+    $desktopShortcut.IconLocation = "$exePath,0"
     $desktopShortcut.Save()
 
     $startDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\AI邪修视频提示词优化器"
@@ -23,6 +24,7 @@ try {
     $startShortcut = $shell.CreateShortcut((Join-Path $startDir "$appName.lnk"))
     $startShortcut.TargetPath = $exePath
     $startShortcut.WorkingDirectory = $installDir
+    $startShortcut.IconLocation = "$exePath,0"
     $startShortcut.Save()
 
     Start-Process -FilePath $exePath

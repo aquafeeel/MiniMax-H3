@@ -133,6 +133,8 @@ class PromptStudio(tk.Tk):
         self.title("AI邪修视频提示词优化器（尹晨俱乐部会员专用版）")
         self._configure_adaptive_window()
         self.configure(bg=COLORS["bg"])
+        self._app_icon: ImageTk.PhotoImage | None = None
+        self._apply_app_icon()
 
         settings = load_settings()
         legacy_provider = settings.get("provider", "") != FASTAPI_PROVIDER
@@ -191,6 +193,14 @@ class PromptStudio(tk.Tk):
         height = min(screen_height, min(1000, max(680, int(screen_height * 0.88))))
         self.geometry(f"{width}x{height}+{max(0, (screen_width - width) // 2)}+{max(0, (screen_height - height) // 2)}")
         self.minsize(min(1040, screen_width), min(700, screen_height))
+
+    def _apply_app_icon(self) -> None:
+        try:
+            with resource_path("app-icon.png").open("rb") as stream:
+                self._app_icon = ImageTk.PhotoImage(Image.open(stream).convert("RGBA"))
+            self.iconphoto(True, self._app_icon)
+        except OSError:
+            self._app_icon = None
 
     def _configure_styles(self) -> None:
         style = ttk.Style(self)

@@ -23,7 +23,7 @@ ai-xiexiu-video-prompt-studio = "h3_prompt_optimizer.app:main"
 include = ["h3_prompt_optimizer*"]
 
 [tool.setuptools.package-data]
-h3_prompt_optimizer = ["resources/*.txt", "resources/*.jpg"]
+h3_prompt_optimizer = ["resources/*.txt", "resources/*.jpg", "resources/*.png", "resources/*.ico"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
