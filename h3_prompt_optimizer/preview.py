@@ -82,11 +82,17 @@ def load_media_preview(path: Path, size: tuple[int, int] = THUMBNAIL_SIZE) -> Im
         return _placeholder(path, size, kind)
 
 
-def open_media(path: Path) -> None:
-    """Open an image or play a video with the operating system's default app."""
-    if sys.platform == "win32":
-        os.startfile(str(path))  # type: ignore[attr-defined]
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", str(path)])
-    else:
-        subprocess.Popen(["xdg-open", str(path)])
+def open_media(path: Path) -> bool:
+    """Open media with the default app; return False when Windows opening is cancelled."""
+    try:
+        if sys.platform == "win32":
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path)])
+    except OSError as exc:
+        if sys.platform == "win32" and getattr(exc, "winerror", None) == 1223:
+            return False
+        raise
+    return True

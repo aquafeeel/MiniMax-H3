@@ -30,7 +30,15 @@ class ModeValidationTests(TestCase):
 
     def test_i2va_requires_one_image(self):
         errors = validate_inputs(Mode.I2VA, 6, [])
-        self.assertTrue(any("需要1–1个图片" in error for error in errors))
+        self.assertTrue(any("只能使用 1 张起始图片" in error for error in errors))
+
+    def test_i2va_explains_where_two_images_belong(self):
+        with TemporaryDirectory() as directory:
+            paths = [Path(directory) / "first.png", Path(directory) / "last.png"]
+            for path in paths:
+                path.write_bytes(b"fixture")
+            errors = validate_inputs(Mode.I2VA, 6, paths)
+            self.assertTrue(any("首尾帧生视频" in error and "全参考生视频" in error for error in errors))
 
     def test_fl2va_accepts_two_images(self):
         with TemporaryDirectory() as directory:

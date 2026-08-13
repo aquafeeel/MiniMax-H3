@@ -145,6 +145,8 @@ class PromptStudio(tk.Tk):
         self._hover_preview: tk.Toplevel | None = None
         self._hover_preview_image: ImageTk.PhotoImage | None = None
         self._result_queue: queue.Queue[tuple[str, object]] = queue.Queue()
+        self._output_cache = {"MiniMax H3": "", "Seedance 2.0": ""}
+        self._active_output_target = self.target.get()
 
         self._configure_styles()
         self._build_ui()
@@ -392,6 +394,15 @@ class PromptStudio(tk.Tk):
         return SEEDANCE_BY_LABEL[self.mode.get()]
 
     def _on_target_changed(self) -> None:
+        selected_target = self.target.get()
+        if hasattr(self, "output"):
+            if self._active_output_target != selected_target:
+                self._output_cache[self._active_output_target] = self.output.get("1.0", "end-1c").strip()
+            self._active_output_target = selected_target
+            self.output.delete("1.0", "end")
+            cached_output = self._output_cache[selected_target]
+            if cached_output:
+                self.output.insert("1.0", cached_output)
         if self.target.get() == "MiniMax H3":
             self.mode_box.configure(values=list(MODE_LABELS.values()))
             self.mode.set(MODE_LABELS[Mode.T2VA])
@@ -411,6 +422,7 @@ class PromptStudio(tk.Tk):
             self.seedance_controls_2.grid()
             self.output_title.configure(text="4. Seedance 2.0 规范提示词")
             self.footer_spec.configure(text="Seedance 2.0：文字 / 图片 / 视频多模态提示词")
+        self.status.set(f"已切换到 {selected_target}，参数和生成结果彼此独立")
         self._on_mode_changed()
 
     def _on_mode_changed(self) -> None:
@@ -565,8 +577,10 @@ class PromptStudio(tk.Tk):
 
     def _open_preview_media(self, path: Path) -> None:
         try:
-            open_media(path)
-            self.status.set(f"已使用系统默认程序打开：{path.name}")
+            if open_media(path):
+                self.status.set(f"已使用系统默认程序打开：{path.name}")
+            else:
+                self.status.set("已取消打开素材")
         except OSError as exc:
             messagebox.showerror("无法打开素材", str(exc))
 
@@ -720,6 +734,7 @@ class PromptStudio(tk.Tk):
             messagebox.showerror("时长无效", "时长必须是 AUTO 或 4–15 之间的整数。")
             return
         is_h3 = self.target.get() == "MiniMax H3"
+        target_name = self.target.get()
         mode = self._selected_mode() if is_h3 else self._selected_seedance_mode()
         errors = validate_inputs(mode, duration, self.assets) if is_h3 else validate_seedance_inputs(mode, duration, self.assets)
         if errors:
@@ -749,13 +764,13 @@ class PromptStudio(tk.Tk):
         self._show_generation_progress()
         threading.Thread(
             target=self._run_request,
-            args=(config, system_prompt, user_prompt, list(self.assets), mode, duration, label_style, is_h3),
+            args=(config, system_prompt, user_prompt, list(self.assets), mode, duration, label_style, is_h3, target_name),
             daemon=True,
         ).start()
 
     def _run_request(
         self, config: ProviderConfig, system_prompt: str, user_prompt: str, assets: list[Path],
-        mode: Mode | SeedanceMode, duration: int, label_style: str, is_h3: bool,
+        mode: Mode | SeedanceMode, duration: int, label_style: str, is_h3: bool, target_name: str,
     ) -> None:
         try:
             result = PromptLLMClient(config).optimize(system_prompt, user_prompt, assets, label_style)
@@ -766,9 +781,9 @@ class PromptStudio(tk.Tk):
                 warnings = []
                 if any(marker in result for marker in ("integrated_multimodal_description:", "subject_definitions:", "[Shot 1]")):
                     warnings.append("输出疑似混入 MiniMax H3 格式，请重新生成。")
-            self._result_queue.put(("success", (result, warnings)))
+            self._result_queue.put(("success", (target_name, result, warnings)))
         except (APIError, OSError, ValueError) as exc:
-            self._result_queue.put(("error", str(exc)))
+            self._result_queue.put(("error", (target_name, str(exc))))
 
     def _poll_result(self) -> None:
         try:
@@ -779,17 +794,21 @@ class PromptStudio(tk.Tk):
         self.generate_button.configure(state="normal")
         self._hide_generation_progress()
         if kind == "success":
-            result, warnings = payload
-            self.output.delete("1.0", "end")
-            self.output.insert("1.0", result)
+            target_name, result, warnings = payload
+            self._output_cache[target_name] = result
+            if self.target.get() == target_name:
+                self.output.delete("1.0", "end")
+                self.output.insert("1.0", result)
             if warnings:
-                self.status.set(f"已生成，但检测到 {len(warnings)} 项格式提醒")
-                messagebox.showwarning("格式校验提醒", "\n".join(f"• {item}" for item in warnings))
+                self.status.set(f"{target_name} 已生成，但检测到 {len(warnings)} 项格式提醒")
+                messagebox.showwarning(f"{target_name} 格式校验提醒", "\n".join(f"• {item}" for item in warnings))
             else:
-                self.status.set("已生成并通过本地格式校验")
+                suffix = "；切回该模型即可查看" if self.target.get() != target_name else ""
+                self.status.set(f"{target_name} 已生成并通过本地格式校验{suffix}")
         else:
-            self.status.set("生成失败")
-            messagebox.showerror("生成失败", str(payload))
+            target_name, error = payload
+            self.status.set(f"{target_name} 生成失败")
+            messagebox.showerror(f"{target_name} 生成失败", error)
         self.after(120, self._poll_result)
 
     def _show_generation_progress(self) -> None:

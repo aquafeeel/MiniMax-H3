@@ -38,6 +38,10 @@ class SeedancePromptTests(TestCase):
         errors = validate_seedance_inputs(SeedanceMode.VIDEO_EDIT, 6, [])
         self.assertTrue(any("至少需要 1 个源视频" in error for error in errors))
 
+    def test_i2v_error_is_seedance_specific(self):
+        errors = validate_seedance_inputs(SeedanceMode.I2V, 6, [])
+        self.assertTrue(any(error.startswith("Seedance 2.0 图生视频") for error in errors))
+
     def test_track_fill_requires_two_videos(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "one.mp4"

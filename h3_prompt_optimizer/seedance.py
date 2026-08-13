@@ -87,9 +87,13 @@ def validate_seedance_inputs(mode: SeedanceMode, duration: int, files: list[Path
     if len(files) > 12:
         errors.append("Seedance 2.0 混合素材总数最多 12 个。")
     requirements = {
-        SeedanceMode.T2V: (0, 0, "文生视频不能添加素材。"),
-        SeedanceMode.I2V: (1, 0, "图生视频需要且只能使用 1 张图片。"),
-        SeedanceMode.FL_I2V: (2, 0, "首尾帧生视频需要且只能使用 2 张图片。"),
+        SeedanceMode.T2V: (0, 0, "Seedance 2.0 文生视频不能添加素材。"),
+        SeedanceMode.I2V: (
+            1,
+            0,
+            "Seedance 2.0 图生视频需要且只能使用 1 张起始图片；多图参考请选择“多模态参考生成”。",
+        ),
+        SeedanceMode.FL_I2V: (2, 0, "Seedance 2.0 首尾帧生视频需要且只能使用首帧、尾帧共 2 张图片。"),
     }
     if mode in requirements:
         images, videos, message = requirements[mode]

@@ -88,7 +88,19 @@ def validate_inputs(mode: Mode, duration: float, files: list[Path]) -> list[str]
     for kind, limits, label in (("image", spec.image_range, "图片"), ("video", spec.video_range, "视频")):
         low, high = limits
         if not low <= counts[kind] <= high:
-            errors.append(f"{spec.title}需要{low}–{high}个{label}，当前为{counts[kind]}个。")
+            if mode is Mode.I2VA and kind == "image":
+                errors.append(
+                    f"MiniMax H3 图生视频只能使用 1 张起始图片，当前为 {counts[kind]} 张；"
+                    "如有首尾两张图片，请选择“首尾帧生视频”，多图参考请选择“全参考生视频”。"
+                )
+            elif mode is Mode.FL2VA and kind == "image":
+                errors.append(f"MiniMax H3 首尾帧生视频必须使用 2 张图片，当前为 {counts[kind]} 张。")
+            elif mode is Mode.L2VA and kind == "image":
+                errors.append(f"MiniMax H3 尾帧生视频必须使用 1 张结束图片，当前为 {counts[kind]} 张。")
+            elif high == 0 and counts[kind]:
+                errors.append(f"MiniMax H3 {spec.title}不接受{label}素材，当前为 {counts[kind]} 个。")
+            else:
+                errors.append(f"MiniMax H3 {spec.title}需要 {low}–{high} 个{label}，当前为 {counts[kind]} 个。")
 
     if mode is Mode.REF2VA:
         if not files:
