@@ -31,6 +31,8 @@ SEEDANCE_TITLES = {
     SeedanceMode.COMBINED: "组合任务（参考+编辑）",
 }
 
+SEEDANCE_LABELS = {mode: title for mode, title in SEEDANCE_TITLES.items()}
+
 
 TASK_RULES = {
     SeedanceMode.AUTO: "Infer the task only from explicit intent and attached media. Text only means T2V; one opening image means I2V; opening and ending images mean FL-I2V. Replace/add/remove means video editing; continue/extend means video extension; joining videos means track fill.",
@@ -56,7 +58,6 @@ Non-negotiable rules:
 - For complex Chinese prompts use 镜头1 / 镜头2; for English use Shot 1 / Shot 2. Do not assign absolute seconds to individual shots. Total duration controls only density and feasibility.
 - Make motion coherent and visible. Prefer one primary camera movement per shot. Use cuts only when event, space, or viewpoint genuinely changes.
 - In Chinese output, use （） for background music, <> for sound effects, {} for dialogue, and 【】 for subtitles or titles when requested.
-- Do not claim to have heard an audio file. Preserve its label and user-written role as text-only intent.
 - Do not automatically add subtitles, logos, watermarks, public figures, extra people, or conflicting negative constraints.
 """
 
@@ -65,7 +66,7 @@ def validate_seedance_inputs(mode: SeedanceMode, duration: int, files: list[Path
     errors: list[str] = []
     if duration and not 4 <= duration <= 15:
         errors.append("Seedance 2.0 时长必须为 AUTO 或 4–15 秒。")
-    counts = {"image": 0, "video": 0, "audio": 0}
+    counts = {"image": 0, "video": 0}
     for path in files:
         if not path.is_file():
             errors.append(f"素材不存在：{path}")
@@ -73,9 +74,9 @@ def validate_seedance_inputs(mode: SeedanceMode, duration: int, files: list[Path
         try:
             kind = media_kind(path)
             counts[kind] += 1
-            limits = {"image": 30, "video": 50, "audio": 15}
+            limits = {"image": 30, "video": 50}
             if path.stat().st_size >= limits[kind] * 1024 * 1024:
-                labels = {"image": "图片", "video": "视频", "audio": "音频"}
+                labels = {"image": "图片", "video": "视频"}
                 errors.append(f"{labels[kind]} {path.name} 必须小于 {limits[kind]} MB。")
         except ValueError as exc:
             errors.append(str(exc))
@@ -83,8 +84,6 @@ def validate_seedance_inputs(mode: SeedanceMode, duration: int, files: list[Path
         errors.append("Seedance 2.0 最多支持 9 张图片。")
     if counts["video"] > 3:
         errors.append("Seedance 2.0 最多支持 3 个视频。")
-    if counts["audio"] > 3:
-        errors.append("Seedance 2.0 最多支持 3 个音频。")
     if len(files) > 12:
         errors.append("Seedance 2.0 混合素材总数最多 12 个。")
     requirements = {
@@ -94,7 +93,7 @@ def validate_seedance_inputs(mode: SeedanceMode, duration: int, files: list[Path
     }
     if mode in requirements:
         images, videos, message = requirements[mode]
-        if counts["image"] != images or counts["video"] != videos or counts["audio"]:
+        if counts["image"] != images or counts["video"] != videos:
             errors.append(message)
     if mode in {SeedanceMode.VIDEO_EDIT, SeedanceMode.VIDEO_EXTEND, SeedanceMode.COMBINED} and counts["video"] < 1:
         errors.append(f"{SEEDANCE_TITLES[mode]}至少需要 1 个源视频。")
@@ -127,7 +126,7 @@ def build_seedance_system_prompt(
         "简单": "Return one compact natural-language paragraph unless fixed multiple shots require ordering.",
         "复杂": "Write a brief overall setup, ordered shots, then one compact style/quality/constraint sentence.",
     }[complexity]
-    syntax_rule = "Use @图片1/@视频1/@音频1 labels without spaces." if syntax == "seedance_cn" else "Use @Image 1/@Video 1/@Audio 1 labels with one space."
+    syntax_rule = "Use @图片1/@视频1 labels without spaces." if syntax == "seedance_cn" else "Use @Image 1/@Video 1 labels with one space."
     subtitle_rule = {
         "AUTO": "Preserve explicit subtitle requests; otherwise do not invent subtitles.",
         "不要字幕": "Explicitly require no subtitles or generated text unless a hard user constraint conflicts.",
@@ -166,4 +165,4 @@ HARD CONSTRAINTS:
 
 {manifest}
 
-Silently verify task binding, media labels, subject consistency, action continuity, camera feasibility, audio/text preservation, subtitle policy, and duration density. Return only the final prompt."""
+Silently verify task binding, media labels, subject consistency, action continuity, camera feasibility, text preservation, subtitle policy, and duration density. Return only the final prompt."""

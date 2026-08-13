@@ -13,13 +13,21 @@ class Mode(str, Enum):
     REF2VA = "Ref2VA"
 
 
+MODE_LABELS = {
+    Mode.T2VA: "文生视频",
+    Mode.I2VA: "首帧生视频",
+    Mode.FL2VA: "首尾帧生视频",
+    Mode.L2VA: "尾帧生视频",
+    Mode.REF2VA: "全参考生视频",
+}
+
+
 @dataclass(frozen=True)
 class ModeSpec:
     title: str
     summary: str
     image_range: tuple[int, int]
     video_range: tuple[int, int] = (0, 0)
-    audio_range: tuple[int, int] = (0, 0)
     guide: str = "base"
 
 
@@ -30,9 +38,8 @@ MODE_SPECS: dict[Mode, ModeSpec] = {
     Mode.L2VA: ModeSpec("尾帧生视频", "上传尾帧，推导合理开场并收束到该帧", (1, 1)),
     Mode.REF2VA: ModeSpec(
         "全参考生视频",
-        "综合图像、视频和音频定义人物、场景、动作、镜头与声音",
+        "综合图像和视频定义人物、场景、动作与镜头",
         (0, 9),
-        (0, 3),
         (0, 3),
         "ref",
     ),
@@ -41,7 +48,6 @@ MODE_SPECS: dict[Mode, ModeSpec] = {
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
 VIDEO_SUFFIXES = {".mp4", ".avi", ".mov", ".mkv"}
-AUDIO_SUFFIXES = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"}
 
 
 def media_kind(path: Path) -> str:
@@ -50,8 +56,6 @@ def media_kind(path: Path) -> str:
         return "image"
     if suffix in VIDEO_SUFFIXES:
         return "video"
-    if suffix in AUDIO_SUFFIXES:
-        return "audio"
     raise ValueError(f"不支持的素材格式：{path.name}")
 
 
@@ -60,13 +64,16 @@ def validate_inputs(mode: Mode, duration: float, files: list[Path]) -> list[str]
     if not 4 <= duration <= 15:
         errors.append("视频时长必须在 4–15 秒之间。")
 
-    counts = {"image": 0, "video": 0, "audio": 0}
+    counts = {"image": 0, "video": 0}
+    valid_kinds: dict[Path, str] = {}
     for path in files:
         if not path.is_file():
             errors.append(f"素材不存在：{path}")
             continue
         try:
-            counts[media_kind(path)] += 1
+            kind = media_kind(path)
+            counts[kind] += 1
+            valid_kinds[path] = kind
         except ValueError as exc:
             errors.append(str(exc))
 
@@ -78,11 +85,7 @@ def validate_inputs(mode: Mode, duration: float, files: list[Path]) -> list[str]
             errors.append(f"图片 {path.name} 超过官方直传上限 10 MB。")
 
     spec = MODE_SPECS[mode]
-    for kind, limits, label in (
-        ("image", spec.image_range, "图片"),
-        ("video", spec.video_range, "视频"),
-        ("audio", spec.audio_range, "音频"),
-    ):
+    for kind, limits, label in (("image", spec.image_range, "图片"), ("video", spec.video_range, "视频")):
         low, high = limits
         if not low <= counts[kind] <= high:
             errors.append(f"{spec.title}需要{low}–{high}个{label}，当前为{counts[kind]}个。")
@@ -92,11 +95,9 @@ def validate_inputs(mode: Mode, duration: float, files: list[Path]) -> list[str]
             errors.append("全参考模式至少需要一个参考素材。")
         if len(files) > 12:
             errors.append("全参考模式所有素材合计最多 12 个。")
-        if counts["audio"] and not (counts["image"] or counts["video"]):
-            errors.append("音频不能作为全参考模式的唯一输入。")
         for path in files:
-            if path.is_file() and media_kind(path) == "video" and path.stat().st_size > 50 * 1024 * 1024:
+            if valid_kinds.get(path) == "video" and path.stat().st_size > 50 * 1024 * 1024:
                 errors.append(f"视频 {path.name} 超过直传上限 50 MB。")
-    elif counts["video"] or counts["audio"]:
-        errors.append(f"{spec.title}只接受规定数量的关键帧图片，不接受视频或音频参考。")
+    elif counts["video"]:
+        errors.append(f"{spec.title}只接受规定数量的关键帧图片，不接受视频参考。")
     return errors

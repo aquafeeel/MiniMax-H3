@@ -103,13 +103,11 @@ class PromptLLMClient:
 
     def _content_parts(self, key: str, user_prompt: str, assets: list[Path], label_style: str) -> list[dict]:
         parts: list[dict] = [{"type": "text", "text": user_prompt}]
-        counters = {"image": 0, "video": 0, "audio": 0}
+        counters = {"image": 0, "video": 0}
         for path in assets:
             kind = media_kind(path)
             counters[kind] += 1
             label = media_label(kind, counters[kind], label_style)
-            if kind == "audio":
-                continue
             parts.append({"type": "text", "text": f"The next attached {kind} is {label}. Analyze its complete content."})
             if self.config.provider == SEEDANCE_PROVIDER:
                 url = self._upload_seedance(key, path)

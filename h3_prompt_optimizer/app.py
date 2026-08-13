@@ -16,10 +16,11 @@ from .client import (
     ProviderConfig,
 )
 from .config import load_settings, save_settings
-from .modes import AUDIO_SUFFIXES, IMAGE_SUFFIXES, MODE_SPECS, VIDEO_SUFFIXES, Mode, media_kind, validate_inputs
+from .modes import IMAGE_SUFFIXES, MODE_LABELS, MODE_SPECS, VIDEO_SUFFIXES, Mode, media_kind, validate_inputs
 from .prompt_builder import build_system_prompt, build_user_prompt
 from .seedance import (
     SEEDANCE_TITLES,
+    SEEDANCE_LABELS,
     SeedanceMode,
     build_seedance_system_prompt,
     build_seedance_user_prompt,
@@ -39,21 +40,25 @@ COLORS = {
     "warning": "#9a5b13",
 }
 
+MODE_BY_LABEL = {label: mode for mode, label in MODE_LABELS.items()}
+SEEDANCE_BY_LABEL = {label: mode for mode, label in SEEDANCE_LABELS.items()}
+REWRITE_LABELS = {"严格改写": "strict", "平衡优化": "balanced", "创意增强": "creative"}
+
 
 class PromptStudio(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("AI 视频提示词优化器")
+        self.title("AI邪修视频提示词优化器")
         self.geometry("1220x840")
         self.minsize(1040, 720)
         self.configure(bg=COLORS["bg"])
 
         settings = load_settings()
         self.target = tk.StringVar(value="MiniMax H3")
-        self.mode = tk.StringVar(value=Mode.T2VA.value)
+        self.mode = tk.StringVar(value=MODE_LABELS[Mode.T2VA])
         self.duration = tk.StringVar(value="6")
         self.aspect = tk.StringVar(value="16:9")
-        self.rewrite_mode = tk.StringVar(value="balanced")
+        self.rewrite_mode = tk.StringVar(value="平衡优化")
         self.shot_count = tk.StringVar(value="AUTO")
         self.provider = tk.StringVar(value=settings.get("provider", SEEDANCE_PROVIDER))
         self.api_key = tk.StringVar(value="")
@@ -67,6 +72,9 @@ class PromptStudio(tk.Tk):
         self.status = tk.StringVar(value="就绪")
         self.assets: list[Path] = []
         self.asset_notes: dict[str, str] = {}
+        self.asset_note_editor = tk.StringVar(value="")
+        self._active_asset: Path | None = None
+        self._refreshing_assets = False
         self._result_queue: queue.Queue[tuple[str, object]] = queue.Queue()
 
         self._configure_styles()
@@ -92,8 +100,11 @@ class PromptStudio(tk.Tk):
     def _build_ui(self) -> None:
         shell = ttk.Frame(self, padding=20)
         shell.pack(fill="both", expand=True)
-        ttk.Label(shell, text="AI 视频提示词优化器", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(shell, text="独立优化 MiniMax H3 与 Seedance 2.0 提示词；视觉模型只理解文字和素材，不负责生成视频。", style="Muted.TLabel").pack(anchor="w", pady=(2, 14))
+        header = ttk.Frame(shell)
+        header.pack(fill="x")
+        ttk.Label(header, text="AI邪修视频提示词优化器", style="Title.TLabel").pack(side="left")
+        ttk.Label(header, text="作者：大师兄    微信：1921515", style="Muted.TLabel").pack(side="right", anchor="s", pady=(9, 0))
+        ttk.Label(shell, text="独立优化 MiniMax H3 与 Seedance 2.0 提示词；视觉模型只理解文字、图片和视频，不负责生成视频。", style="Muted.TLabel").pack(anchor="w", pady=(2, 14))
 
         self.tabs = ttk.Notebook(shell)
         self.tabs.pack(fill="both", expand=True)
@@ -132,7 +143,7 @@ class PromptStudio(tk.Tk):
         target_box = ttk.Combobox(target_row, state="readonly", textvariable=self.target, values=("MiniMax H3", "Seedance 2.0"))
         target_box.grid(row=0, column=0, sticky="ew", padx=(0, 4))
         target_box.bind("<<ComboboxSelected>>", lambda _event: self._on_target_changed())
-        self.mode_box = ttk.Combobox(target_row, state="readonly", textvariable=self.mode, values=[mode.value for mode in Mode])
+        self.mode_box = ttk.Combobox(target_row, state="readonly", textvariable=self.mode, values=list(MODE_LABELS.values()))
         self.mode_box.grid(row=0, column=1, sticky="ew", padx=(4, 0))
         self.mode_box.bind("<<ComboboxSelected>>", lambda _event: self._on_mode_changed())
         self.mode_help = ttk.Label(left, style="Card.TLabel", foreground=COLORS["muted"], wraplength=490)
@@ -149,7 +160,7 @@ class PromptStudio(tk.Tk):
         control_row = ttk.Frame(left, style="Card.TFrame")
         control_row.grid(row=4, column=0, sticky="ew", pady=(10, 0))
         ttk.Label(control_row, text="改写强度", style="Card.TLabel").pack(side="left")
-        ttk.Combobox(control_row, state="readonly", width=10, textvariable=self.rewrite_mode, values=("strict", "balanced", "creative")).pack(side="left", padx=(7, 20))
+        ttk.Combobox(control_row, state="readonly", width=10, textvariable=self.rewrite_mode, values=tuple(REWRITE_LABELS)).pack(side="left", padx=(7, 20))
         ttk.Label(control_row, text="镜头数", style="Card.TLabel").pack(side="left")
         ttk.Combobox(control_row, state="readonly", width=7, textvariable=self.shot_count, values=("AUTO",) + tuple(str(value) for value in range(1, 21))).pack(side="left", padx=7)
 
@@ -182,22 +193,38 @@ class PromptStudio(tk.Tk):
 
         asset_head = ttk.Frame(left, style="Card.TFrame")
         asset_head.grid(row=9, column=0, sticky="ew", pady=(16, 7))
-        ttk.Label(asset_head, text="3. 添加参考素材", style="Card.TLabel", font=("Segoe UI Semibold", 12)).pack(side="left")
+        ttk.Label(asset_head, text="3. 添加参考素材并说明用途", style="Card.TLabel", font=("Segoe UI Semibold", 12)).pack(side="left")
         ttk.Button(asset_head, text="添加", command=self._add_assets).pack(side="right")
         ttk.Button(asset_head, text="删除", command=self._remove_asset).pack(side="right", padx=6)
-        ttk.Button(asset_head, text="用途说明", command=self._edit_note).pack(side="right")
 
         assets_frame = ttk.Frame(left, style="Card.TFrame")
         assets_frame.grid(row=10, column=0, sticky="nsew")
         assets_frame.columnconfigure(0, weight=1)
         assets_frame.rowconfigure(0, weight=1)
-        self.asset_list = tk.Listbox(assets_frame, height=6, relief="solid", borderwidth=1, font=("Segoe UI", 9))
+        self.asset_list = ttk.Treeview(assets_frame, columns=("label", "file", "note"), show="headings", height=5, selectmode="browse")
+        self.asset_list.heading("label", text="素材编号")
+        self.asset_list.heading("file", text="文件名")
+        self.asset_list.heading("note", text="用途说明")
+        self.asset_list.column("label", width=95, stretch=False)
+        self.asset_list.column("file", width=190, stretch=True)
+        self.asset_list.column("note", width=250, stretch=True)
         self.asset_list.grid(row=0, column=0, sticky="nsew")
+        self.asset_list.bind("<<TreeviewSelect>>", self._on_asset_selected)
         scrollbar = ttk.Scrollbar(assets_frame, orient="vertical", command=self.asset_list.yview)
         scrollbar.grid(row=0, column=1, sticky="ns")
         self.asset_list.configure(yscrollcommand=scrollbar.set)
 
-        self.output_title = ttk.Label(right, text="H3 规范提示词", style="Card.TLabel", font=("Segoe UI Semibold", 12))
+        note_row = ttk.Frame(assets_frame, style="Card.TFrame")
+        note_row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(7, 0))
+        note_row.columnconfigure(1, weight=1)
+        ttk.Label(note_row, text="所选素材用途：", style="Card.TLabel").grid(row=0, column=0, sticky="w")
+        self.asset_note_entry = ttk.Entry(note_row, textvariable=self.asset_note_editor, state="disabled")
+        self.asset_note_entry.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        self.asset_note_entry.bind("<Return>", self._save_inline_note)
+        self.asset_note_entry.bind("<FocusOut>", self._save_inline_note)
+        ttk.Label(note_row, text="例如：锁定人物外貌、参考产品材质、复刻视频运镜", style="Card.TLabel", foreground=COLORS["muted"]).grid(row=1, column=1, sticky="w", pady=(3, 0))
+
+        self.output_title = ttk.Label(right, text="4. MiniMax H3 规范提示词", style="Card.TLabel", font=("Segoe UI Semibold", 12))
         self.output_title.grid(row=0, column=0, sticky="w")
         self.output = tk.Text(right, wrap="word", relief="solid", borderwidth=1, font=("Consolas", 10), undo=True)
         self.output.grid(row=1, column=0, sticky="nsew", pady=(7, 10))
@@ -232,34 +259,37 @@ class PromptStudio(tk.Tk):
         self._on_provider_changed()
 
     def _selected_mode(self) -> Mode:
-        return Mode(self.mode.get())
+        return MODE_BY_LABEL[self.mode.get()]
 
     def _selected_seedance_mode(self) -> SeedanceMode:
-        return SeedanceMode(self.mode.get())
+        return SEEDANCE_BY_LABEL[self.mode.get()]
 
     def _on_target_changed(self) -> None:
         if self.target.get() == "MiniMax H3":
-            self.mode_box.configure(values=[mode.value for mode in Mode])
-            self.mode.set(Mode.T2VA.value)
+            self.mode_box.configure(values=list(MODE_LABELS.values()))
+            self.mode.set(MODE_LABELS[Mode.T2VA])
             self.duration_box.configure(values=tuple(str(value) for value in range(4, 16)))
             if self.duration.get() == "AUTO":
                 self.duration.set("6")
             self.seedance_controls.grid_remove()
             self.seedance_controls_2.grid_remove()
-            self.output_title.configure(text="MiniMax H3 规范提示词")
+            self.output_title.configure(text="4. MiniMax H3 规范提示词")
             self.footer_spec.configure(text="MiniMax H3：4–15 秒 · 24 FPS · 原生立体声音频")
         else:
-            self.mode_box.configure(values=[mode.value for mode in SeedanceMode])
-            self.mode.set(SeedanceMode.AUTO.value)
+            self.mode_box.configure(values=list(SEEDANCE_LABELS.values()))
+            self.mode.set(SEEDANCE_LABELS[SeedanceMode.AUTO])
             self.duration_box.configure(values=("AUTO",) + tuple(str(value) for value in range(4, 16)))
             self.duration.set("AUTO")
             self.seedance_controls.grid()
             self.seedance_controls_2.grid()
-            self.output_title.configure(text="Seedance 2.0 规范提示词")
-            self.footer_spec.configure(text="Seedance 2.0：文字 / 图片 / 视频 / 音频多模态提示词")
+            self.output_title.configure(text="4. Seedance 2.0 规范提示词")
+            self.footer_spec.configure(text="Seedance 2.0：文字 / 图片 / 视频多模态提示词")
         self._on_mode_changed()
 
     def _on_mode_changed(self) -> None:
+        self._active_asset = None
+        self.asset_note_editor.set("")
+        self.asset_note_entry.configure(state="disabled")
         if self.target.get() == "Seedance 2.0":
             mode = self._selected_seedance_mode()
             requirements = {
@@ -267,7 +297,7 @@ class PromptStudio(tk.Tk):
                 SeedanceMode.T2V: "仅文字，不添加素材",
                 SeedanceMode.I2V: "上传 1 张首帧图片",
                 SeedanceMode.FL_I2V: "依次上传首帧、尾帧两张图片",
-                SeedanceMode.MULTI_REF: "最多 9 图、3 视频、3 音频，总数最多 12",
+                SeedanceMode.MULTI_REF: "最多 9 张图片、3 个视频，总数最多 12",
                 SeedanceMode.VIDEO_EDIT: "第一个视频是被编辑源视频",
                 SeedanceMode.VIDEO_EXTEND: "第一个视频是待向前或向后延长的源视频",
                 SeedanceMode.TRACK_FILL: "至少两个视频，按添加顺序衔接",
@@ -281,7 +311,7 @@ class PromptStudio(tk.Tk):
             return
         spec = MODE_SPECS[self._selected_mode()]
         requirements = []
-        for label, limits in (("图片", spec.image_range), ("视频", spec.video_range), ("音频", spec.audio_range)):
+        for label, limits in (("图片", spec.image_range), ("视频", spec.video_range)):
             if limits[1]:
                 requirements.append(f"{label} {limits[0]}–{limits[1]} 个")
         suffix = "；" + "，".join(requirements) if requirements else "；无需素材"
@@ -294,11 +324,11 @@ class PromptStudio(tk.Tk):
         if self.target.get() == "MiniMax H3":
             mode = self._selected_mode()
             no_assets = mode is Mode.T2VA
-            allowed = IMAGE_SUFFIXES if mode is not Mode.REF2VA else IMAGE_SUFFIXES | VIDEO_SUFFIXES | AUDIO_SUFFIXES
+            allowed = IMAGE_SUFFIXES if mode is not Mode.REF2VA else IMAGE_SUFFIXES | VIDEO_SUFFIXES
         else:
             mode = self._selected_seedance_mode()
             no_assets = mode is SeedanceMode.T2V
-            allowed = IMAGE_SUFFIXES | VIDEO_SUFFIXES | AUDIO_SUFFIXES
+            allowed = IMAGE_SUFFIXES | VIDEO_SUFFIXES
         if no_assets:
             messagebox.showinfo("无需素材", "文生视频模式不需要上传素材。")
             return
@@ -308,54 +338,83 @@ class PromptStudio(tk.Tk):
             path = Path(raw)
             if path not in self.assets:
                 self.assets.append(path)
-        self._refresh_assets()
+        selected = self.assets[-1] if paths and self.assets else None
+        self._refresh_assets(selected)
+        if selected is not None:
+            self.asset_note_entry.focus_set()
 
     def _remove_asset(self) -> None:
-        selected = list(self.asset_list.curselection())
-        for index in reversed(selected):
-            path = self.assets.pop(index)
-            self.asset_notes.pop(str(path), None)
+        self._save_inline_note()
+        selected = self.asset_list.selection()
+        if not selected:
+            return
+        index = self.asset_list.index(selected[0])
+        path = self.assets.pop(index)
+        self.asset_notes.pop(str(path), None)
+        self._active_asset = None
+        self.asset_note_editor.set("")
+        self.asset_note_entry.configure(state="disabled")
         self._refresh_assets()
 
-    def _edit_note(self) -> None:
-        selected = self.asset_list.curselection()
-        if len(selected) != 1:
-            messagebox.showinfo("选择素材", "请先选择一个素材，再填写它的用途说明。")
+    def _on_asset_selected(self, _event=None) -> None:
+        if self._refreshing_assets:
             return
-        path = self.assets[selected[0]]
-        dialog = tk.Toplevel(self)
-        dialog.title(f"素材用途：{path.name}")
-        dialog.geometry("560x270")
-        dialog.transient(self)
-        dialog.grab_set()
-        ttk.Label(dialog, text="说明要保留什么、素材扮演什么角色；音频请注明对白/音色/BGM/音效和原文。", wraplength=520).pack(anchor="w", padx=18, pady=(16, 8))
-        editor = tk.Text(dialog, wrap="word", height=8, font=("Segoe UI", 10))
-        editor.pack(fill="both", expand=True, padx=18)
-        editor.insert("1.0", self.asset_notes.get(str(path), ""))
+        self._save_inline_note()
+        selected = self.asset_list.selection()
+        if not selected:
+            self._active_asset = None
+            self.asset_note_editor.set("")
+            self.asset_note_entry.configure(state="disabled")
+            return
+        index = self.asset_list.index(selected[0])
+        self._active_asset = self.assets[index]
+        self.asset_note_editor.set(self.asset_notes.get(str(self._active_asset), ""))
+        self.asset_note_entry.configure(state="normal")
 
-        def save_note() -> None:
-            self.asset_notes[str(path)] = editor.get("1.0", "end-1c").strip()
-            self._refresh_assets()
-            dialog.destroy()
+    def _save_inline_note(self, _event=None) -> None:
+        if self._active_asset is None or self._refreshing_assets:
+            return
+        note = self.asset_note_editor.get().strip()
+        self.asset_notes[str(self._active_asset)] = note
+        try:
+            index = self.assets.index(self._active_asset)
+            item = self.asset_list.get_children()[index]
+        except (ValueError, IndexError):
+            return
+        values = list(self.asset_list.item(item, "values"))
+        if len(values) == 3:
+            values[2] = note
+            self.asset_list.item(item, values=values)
 
-        ttk.Button(dialog, text="保存", style="Accent.TButton", command=save_note).pack(anchor="e", padx=18, pady=14)
-
-    def _refresh_assets(self) -> None:
-        self.asset_list.delete(0, "end")
-        counters = {"image": 0, "video": 0, "audio": 0}
+    def _refresh_assets(self, select_path: Path | None = None) -> None:
+        self._refreshing_assets = True
+        for item in self.asset_list.get_children():
+            self.asset_list.delete(item)
+        counters = {"image": 0, "video": 0}
         if self.target.get() == "Seedance 2.0":
-            names = {"image": "图片", "video": "视频", "audio": "音频"}
+            names = {"image": "图片", "video": "视频"}
         else:
-            names = {"image": "Picture", "video": "Video", "audio": "Audio"}
+            names = {"image": "图片", "video": "视频"}
         for path in self.assets:
             try:
                 kind = media_kind(path)
                 counters[kind] += 1
-                note = " · 已说明用途" if self.asset_notes.get(str(path), "").strip() else ""
-                label = f"@{names[kind]}{counters[kind]}" if self.target.get() == "Seedance 2.0" else f"<{names[kind]} {counters[kind]}>"
-                self.asset_list.insert("end", f"{label}  {path.name}{note}")
+                if self.target.get() == "Seedance 2.0":
+                    label = f"@{names[kind]}{counters[kind]}"
+                else:
+                    role = "参考图" if kind == "image" else "参考视频"
+                    label = f"{role}{counters[kind]}"
+                item = self.asset_list.insert("", "end", values=(label, path.name, self.asset_notes.get(str(path), "")))
+                if select_path == path:
+                    self.asset_list.selection_set(item)
+                    self.asset_list.focus(item)
             except ValueError:
-                self.asset_list.insert("end", f"不支持  {path.name}")
+                self.asset_list.insert("", "end", values=("不支持", path.name, ""))
+        self._refreshing_assets = False
+        if select_path is not None:
+            self._active_asset = select_path
+            self.asset_note_editor.set(self.asset_notes.get(str(select_path), ""))
+            self.asset_note_entry.configure(state="normal")
 
     def _generate(self) -> None:
         description = self.description.get("1.0", "end-1c").strip()
@@ -379,7 +438,7 @@ class PromptStudio(tk.Tk):
             messagebox.showerror("输入不符合目标模型规格", "\n".join(f"• {item}" for item in errors))
             return
 
-        rewrite_mode = self.rewrite_mode.get()
+        rewrite_mode = REWRITE_LABELS[self.rewrite_mode.get()]
         shot_count = 0 if self.shot_count.get() == "AUTO" else int(self.shot_count.get())
         if is_h3:
             system_prompt = build_system_prompt(mode, rewrite_mode, shot_count)

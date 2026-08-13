@@ -23,10 +23,9 @@ class ModeValidationTests(TestCase):
                 path.write_bytes(b"small fixture")
             self.assertEqual(validate_inputs(Mode.FL2VA, 8, paths), [])
 
-    def test_ref2va_rejects_audio_only(self):
+    def test_ref2va_rejects_unsupported_audio_file(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "voice.wav"
             path.write_bytes(b"small fixture")
             errors = validate_inputs(Mode.REF2VA, 8, [path])
-            self.assertIn("音频不能作为全参考模式的唯一输入。", errors)
-
+            self.assertTrue(any("不支持的素材格式" in error for error in errors))
