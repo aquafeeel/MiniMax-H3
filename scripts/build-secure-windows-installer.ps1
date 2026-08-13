@@ -26,8 +26,18 @@ python -m nuitka `
 Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $projectRoot "installer\install.ps1") -Destination $stageDir
 Copy-Item -LiteralPath (Join-Path $projectRoot "installer\install.cmd") -Destination $stageDir
+# Windows PowerShell 5 interprets UTF-8 files without BOM as the system ANSI
+# code page. Write UTF-16 LE here so Chinese strings cannot corrupt the parser.
+$installerScript = Get-Content -Raw -LiteralPath (Join-Path $projectRoot "installer\install.ps1")
+$stagedInstallerScript = Join-Path $stageDir "install.ps1"
+Set-Content -LiteralPath $stagedInstallerScript -Value $installerScript -Encoding Unicode
+$parseCheck = @'
+$errors = $null
+[System.Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$null, [ref]$errors) | Out-Null
+if ($errors.Count) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+'@
+& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command $parseCheck $stagedInstallerScript
 Compress-Archive -Path (Join-Path $distDir "*") -DestinationPath $payloadZip -CompressionLevel Optimal -Force
 
 $sedPath = Join-Path $stageDir "installer.sed"
