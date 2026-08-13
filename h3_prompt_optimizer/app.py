@@ -18,6 +18,7 @@ from .client import (
     ProviderConfig,
 )
 from .config import load_settings, save_settings
+from .credentials import CredentialError, delete_api_key, load_api_key, save_api_key
 from .history import HistoryRecord, HistoryStore
 from .modes import IMAGE_SUFFIXES, MODE_LABELS, MODE_SPECS, VIDEO_SUFFIXES, Mode, media_kind, validate_inputs
 from .prompt_builder import build_system_prompt, build_user_prompt
@@ -126,6 +127,7 @@ class PromptStudio(tk.Tk):
         self.shot_count = tk.StringVar(value="AUTO")
         self.provider = tk.StringVar(value=settings.get("provider", SEEDANCE_PROVIDER))
         self.api_key = tk.StringVar(value="")
+        self.remember_api_key = tk.BooleanVar(value=bool(settings.get("remember_api_key", False)))
         self.base_url = tk.StringVar(value=settings.get("base_url", ""))
         self.model = tk.StringVar(value=settings.get("model", ""))
         self.output_language = tk.StringVar(value="中文")
@@ -151,6 +153,7 @@ class PromptStudio(tk.Tk):
         self.history_store = HistoryStore()
         self._history_window: tk.Toplevel | None = None
         self._history_items: dict[str, str] = {}
+        self._loaded_key_provider = ""
 
         self._configure_styles()
         self._build_ui()
@@ -376,7 +379,16 @@ class PromptStudio(tk.Tk):
         provider_box.grid(row=0, column=1, sticky="ew", padx=(12, 0), pady=8)
         provider_box.bind("<<ComboboxSelected>>", lambda _event: self._on_provider_changed())
         ttk.Label(self.settings_tab, text="供应商 API Key").grid(row=1, column=0, sticky="w", pady=8)
-        ttk.Entry(self.settings_tab, textvariable=self.api_key, show="•").grid(row=1, column=1, sticky="ew", padx=(12, 0), pady=8)
+        api_key_row = ttk.Frame(self.settings_tab)
+        api_key_row.grid(row=1, column=1, sticky="ew", padx=(12, 0), pady=8)
+        api_key_row.columnconfigure(0, weight=1)
+        self.api_key_entry = ttk.Entry(api_key_row, textvariable=self.api_key, show="•")
+        self.api_key_entry.grid(row=0, column=0, sticky="ew")
+        ttk.Checkbutton(
+            api_key_row,
+            text="记住 API Key",
+            variable=self.remember_api_key,
+        ).grid(row=0, column=1, padx=(12, 0))
         ttk.Label(self.settings_tab, text="OpenAI Base URL").grid(row=2, column=0, sticky="w", pady=8)
         self.base_url_entry = ttk.Entry(self.settings_tab, textvariable=self.base_url)
         self.base_url_entry.grid(row=2, column=1, sticky="ew", padx=(12, 0), pady=8)
@@ -389,8 +401,9 @@ class PromptStudio(tk.Tk):
             foreground=COLORS["muted"],
         )
         self.provider_help.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 14))
-        ttk.Button(self.settings_tab, text="保存非敏感设置", command=self._save_settings).grid(row=5, column=0, columnspan=2, sticky="w")
+        ttk.Button(self.settings_tab, text="保存设置", command=self._save_settings).grid(row=5, column=0, columnspan=2, sticky="w")
         self._on_provider_changed()
+        self._load_saved_api_key()
 
     def _selected_mode(self) -> Mode:
         return MODE_BY_LABEL[self.mode.get()]
@@ -1065,11 +1078,49 @@ class PromptStudio(tk.Tk):
             self.status.set(f"已保存：{path}")
 
     def _save_settings(self) -> None:
-        save_settings(self.provider.get(), self.base_url.get().strip(), self.model.get().strip())
-        self.status.set("非敏感设置已保存；API Key 未写入磁盘")
+        provider = self.provider.get()
+        try:
+            key = ProviderConfig(provider, self.api_key.get()).resolved_key
+            if self.remember_api_key.get():
+                if not key:
+                    messagebox.showerror("无法保存 API Key", "勾选“记住 API Key”后，请先填写有效的 API Key。")
+                    return
+                save_api_key(provider, key)
+            else:
+                delete_api_key(provider)
+            save_settings(
+                provider,
+                self.base_url.get().strip(),
+                self.model.get().strip(),
+                self.remember_api_key.get(),
+            )
+        except (APIError, CredentialError, OSError) as exc:
+            messagebox.showerror("保存设置失败", str(exc))
+            return
+        if self.remember_api_key.get():
+            self.status.set("设置已保存；API Key 已安全存入系统凭据库")
+        else:
+            self.status.set("设置已保存；API Key 不会在下次启动时保留")
+
+    def _load_saved_api_key(self) -> None:
+        provider = self.provider.get()
+        self._loaded_key_provider = provider
+        if not self.remember_api_key.get():
+            self.api_key.set("")
+            return
+        try:
+            self.api_key.set(load_api_key(provider))
+        except CredentialError as exc:
+            self.api_key.set("")
+            self.remember_api_key.set(False)
+            self.status.set(str(exc))
 
     def _on_provider_changed(self) -> None:
         provider = self.provider.get()
+        previous_provider = self._loaded_key_provider
+        if previous_provider and previous_provider != provider:
+            self.api_key.set("")
+        self._loaded_key_provider = provider
         if provider == SEEDANCE_PROVIDER:
             self.base_url.set("https://api.seedance.nz/v1/chat/completions")
             self.model.set("bytedance/doubao-seed-evolving")
@@ -1097,6 +1148,12 @@ class PromptStudio(tk.Tk):
             self.provider_help.configure(
                 text="填写兼容服务商的 Base URL 与视觉模型 ID。图片以 image_url Data URL 发送，视频以 video_url Data URL 发送；供应商必须支持完整视频理解。环境变量：OPENAI_API_KEY / OPENAI_BASE_URL。"
             )
+        if self.remember_api_key.get():
+            try:
+                self.api_key.set(load_api_key(provider))
+            except CredentialError as exc:
+                self.api_key.set("")
+                self.status.set(str(exc))
 
 
 def main() -> None:

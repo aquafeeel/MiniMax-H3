@@ -13,6 +13,7 @@ authors = [{ name = "aquafeeel" }]
 dependencies = [
   "Pillow>=10.4",
   "imageio-ffmpeg>=0.5.1",
+  "keyring>=25.6",
 ]
 
 [project.gui-scripts]

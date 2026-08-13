@@ -46,7 +46,7 @@ Seedance 2.0 支持中文或英文正文、简单或复杂分镜、AUTO/固定 1
 | 贞贞的 AI 工坊 | `ai.t8star.org` / `gemini-3.5-flash` | 图片与完整视频使用 Base64 Data URL |
 | OpenAI 兼容 | 用户填写 Base URL 与视觉模型 ID | 图片 `image_url`，视频 `video_url` |
 
-API Key 只保留在内存中，不写入配置文件。可分别使用 `SEEDANCE_API_KEY`、`T8STAR_API_KEY`、`OPENAI_API_KEY` 和 `OPENAI_BASE_URL` 环境变量。
+API Key 默认只保留在当前运行内存中。勾选“记住 API Key”后，Windows 会保存到系统凭据管理器，macOS 会保存到钥匙串；明文 Key 不会写入 `config.json`。也可分别使用 `SEEDANCE_API_KEY`、`T8STAR_API_KEY`、`OPENAI_API_KEY` 和 `OPENAI_BASE_URL` 环境变量。
 
 ## 设计边界
 

@@ -1,3 +1,5 @@
-# The desktop prompt studio intentionally uses only the Python standard library.
-# Tk must be included by the Python distribution (it is included by python.org installers).
+Pillow>=10.4
+imageio-ffmpeg>=0.5.1
+keyring>=25.6
 
+# Tk must be included by the Python distribution (it is included by python.org installers).

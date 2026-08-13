@@ -13,7 +13,7 @@ def config_path() -> Path:
     return root / "MiniMaxH3PromptStudio" / "config.json"
 
 
-def load_settings() -> dict[str, str]:
+def load_settings() -> dict[str, object]:
     path = config_path()
     if not path.exists():
         return {}
@@ -24,10 +24,19 @@ def load_settings() -> dict[str, str]:
         return {}
 
 
-def save_settings(provider: str, base_url: str, model: str) -> None:
+def save_settings(provider: str, base_url: str, model: str, remember_api_key: bool = False) -> None:
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        json.dumps({"provider": provider, "base_url": base_url, "model": model}, ensure_ascii=False, indent=2),
+        json.dumps(
+            {
+                "provider": provider,
+                "base_url": base_url,
+                "model": model,
+                "remember_api_key": remember_api_key,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
         encoding="utf-8",
     )
