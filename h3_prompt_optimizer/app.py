@@ -6,6 +6,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from PIL import ImageTk
+
 from .client import (
     APIError,
     OPENAI_PROVIDER,
@@ -18,6 +20,7 @@ from .client import (
 from .config import load_settings, save_settings
 from .modes import IMAGE_SUFFIXES, MODE_LABELS, MODE_SPECS, VIDEO_SUFFIXES, Mode, media_kind, validate_inputs
 from .prompt_builder import build_system_prompt, build_user_prompt
+from .preview import HOVER_PREVIEW_SIZE, THUMBNAIL_SIZE, load_media_preview, open_media
 from .seedance import (
     SEEDANCE_TITLES,
     SEEDANCE_LABELS,
@@ -138,6 +141,9 @@ class PromptStudio(tk.Tk):
         self.custom_purpose_editor = tk.StringVar(value="")
         self._active_asset: Path | None = None
         self._refreshing_assets = False
+        self._thumbnail_images: list[ImageTk.PhotoImage] = []
+        self._hover_preview: tk.Toplevel | None = None
+        self._hover_preview_image: ImageTk.PhotoImage | None = None
         self._result_queue: queue.Queue[tuple[str, object]] = queue.Queue()
 
         self._configure_styles()
@@ -275,8 +281,26 @@ class PromptStudio(tk.Tk):
         scrollbar.grid(row=0, column=1, sticky="ns")
         self.asset_list.configure(yscrollcommand=scrollbar.set)
 
+        preview_box = ttk.LabelFrame(assets_frame, text="素材预览（悬停放大，单击打开/播放）", padding=(7, 5))
+        preview_box.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(7, 0))
+        preview_box.columnconfigure(0, weight=1)
+        self.preview_canvas = tk.Canvas(
+            preview_box,
+            height=THUMBNAIL_SIZE[1] + 34,
+            background=COLORS["card"],
+            highlightthickness=0,
+        )
+        self.preview_canvas.grid(row=0, column=0, sticky="ew")
+        preview_scrollbar = ttk.Scrollbar(preview_box, orient="horizontal", command=self.preview_canvas.xview)
+        preview_scrollbar.grid(row=1, column=0, sticky="ew")
+        self.preview_canvas.configure(xscrollcommand=preview_scrollbar.set)
+        self.preview_strip = ttk.Frame(self.preview_canvas, style="Card.TFrame")
+        self.preview_window = self.preview_canvas.create_window((0, 0), window=self.preview_strip, anchor="nw")
+        self.preview_strip.bind("<Configure>", self._sync_preview_scrollregion)
+        self.preview_canvas.bind("<Configure>", self._sync_preview_width)
+
         purpose_box = ttk.LabelFrame(assets_frame, text="所选素材用途（可多选）", padding=(8, 5))
-        purpose_box.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(7, 0))
+        purpose_box.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(7, 0))
         for column in range(4):
             purpose_box.columnconfigure(column, weight=1)
         self.purpose_checks: dict[str, ttk.Checkbutton] = {}
@@ -309,8 +333,28 @@ class PromptStudio(tk.Tk):
 
         self.output_title = ttk.Label(right, text="4. MiniMax H3 规范提示词", style="Card.TLabel", font=("Segoe UI Semibold", 12))
         self.output_title.grid(row=0, column=0, sticky="w")
-        self.output = tk.Text(right, wrap="word", relief="solid", borderwidth=1, font=("Consolas", 10), undo=True)
-        self.output.grid(row=1, column=0, sticky="nsew", pady=(7, 10))
+        output_frame = ttk.Frame(right, style="Card.TFrame")
+        output_frame.grid(row=1, column=0, sticky="nsew", pady=(7, 10))
+        output_frame.rowconfigure(0, weight=1)
+        output_frame.columnconfigure(0, weight=1)
+        self.output = tk.Text(output_frame, wrap="word", relief="solid", borderwidth=1, font=("Consolas", 10), undo=True)
+        self.output.grid(row=0, column=0, sticky="nsew")
+        self.progress_overlay = ttk.Frame(output_frame, style="Card.TFrame", padding=24)
+        self.progress_message = ttk.Label(
+            self.progress_overlay,
+            text="正在分析描述和参考素材……",
+            style="Card.TLabel",
+            font=("Segoe UI Semibold", 12),
+        )
+        self.progress_message.pack(pady=(0, 12))
+        self.progress_bar = ttk.Progressbar(self.progress_overlay, mode="indeterminate", length=330)
+        self.progress_bar.pack()
+        ttk.Label(
+            self.progress_overlay,
+            text="视觉模型正在理解素材并整理官方提示词格式，请稍候。",
+            style="Card.TLabel",
+            foreground=COLORS["muted"],
+        ).pack(pady=(9, 0))
         button_row = ttk.Frame(right, style="Card.TFrame")
         button_row.grid(row=2, column=0, sticky="ew")
         self.generate_button = ttk.Button(button_row, text="生成规范提示词", style="Accent.TButton", command=self._generate)
@@ -469,6 +513,63 @@ class PromptStudio(tk.Tk):
         self._clear_purpose_editor()
         self._refresh_assets()
 
+    def _sync_preview_scrollregion(self, _event=None) -> None:
+        self.preview_canvas.configure(scrollregion=self.preview_canvas.bbox("all"))
+
+    def _sync_preview_width(self, event) -> None:
+        requested_width = self.preview_strip.winfo_reqwidth()
+        self.preview_canvas.itemconfigure(self.preview_window, width=max(event.width, requested_width))
+
+    def _refresh_previews(self) -> None:
+        self._hide_hover_preview()
+        for child in self.preview_strip.winfo_children():
+            child.destroy()
+        self._thumbnail_images.clear()
+        if not self.assets:
+            ttk.Label(
+                self.preview_strip,
+                text="添加图片或视频后，这里会显示缩略图。",
+                style="Card.TLabel",
+                foreground=COLORS["muted"],
+            ).pack(side="left", padx=8, pady=8)
+            return
+        for path in self.assets:
+            card = ttk.Frame(self.preview_strip, style="Card.TFrame", padding=(3, 2))
+            card.pack(side="left", padx=(0, 8))
+            photo = ImageTk.PhotoImage(load_media_preview(path))
+            self._thumbnail_images.append(photo)
+            preview = ttk.Label(card, image=photo, cursor="hand2")
+            preview.pack()
+            preview.bind("<Enter>", lambda event, item=path: self._show_hover_preview(event, item))
+            preview.bind("<Leave>", lambda _event: self._hide_hover_preview())
+            preview.bind("<Button-1>", lambda _event, item=path: self._open_preview_media(item))
+            caption = path.name if len(path.name) <= 18 else f"{path.name[:15]}…"
+            ttk.Label(card, text=caption, style="Card.TLabel").pack(pady=(3, 0))
+
+    def _show_hover_preview(self, event, path: Path) -> None:
+        self._hide_hover_preview()
+        window = tk.Toplevel(self)
+        window.overrideredirect(True)
+        window.attributes("-topmost", True)
+        image = ImageTk.PhotoImage(load_media_preview(path, HOVER_PREVIEW_SIZE))
+        tk.Label(window, image=image, background=COLORS["ink"], borderwidth=2, relief="solid").pack()
+        window.geometry(f"+{event.x_root + 18}+{max(20, event.y_root - HOVER_PREVIEW_SIZE[1] // 2)}")
+        self._hover_preview = window
+        self._hover_preview_image = image
+
+    def _hide_hover_preview(self) -> None:
+        if self._hover_preview is not None:
+            self._hover_preview.destroy()
+            self._hover_preview = None
+            self._hover_preview_image = None
+
+    def _open_preview_media(self, path: Path) -> None:
+        try:
+            open_media(path)
+            self.status.set(f"已使用系统默认程序打开：{path.name}")
+        except OSError as exc:
+            messagebox.showerror("无法打开素材", str(exc))
+
     def _on_asset_selected(self, _event=None) -> None:
         if self._refreshing_assets:
             return
@@ -598,6 +699,7 @@ class PromptStudio(tk.Tk):
             except ValueError:
                 self.asset_list.insert("", "end", values=("不支持", path.name, ""))
         self._refreshing_assets = False
+        self._refresh_previews()
         if select_path is not None:
             self._active_asset = select_path
             self._load_purpose_editor(select_path)
@@ -644,6 +746,7 @@ class PromptStudio(tk.Tk):
             label_style = "seedance"
         self.generate_button.configure(state="disabled")
         self.status.set("正在理解描述和参考素材……")
+        self._show_generation_progress()
         threading.Thread(
             target=self._run_request,
             args=(config, system_prompt, user_prompt, list(self.assets), mode, duration, label_style, is_h3),
@@ -674,6 +777,7 @@ class PromptStudio(tk.Tk):
             self.after(120, self._poll_result)
             return
         self.generate_button.configure(state="normal")
+        self._hide_generation_progress()
         if kind == "success":
             result, warnings = payload
             self.output.delete("1.0", "end")
@@ -687,6 +791,16 @@ class PromptStudio(tk.Tk):
             self.status.set("生成失败")
             messagebox.showerror("生成失败", str(payload))
         self.after(120, self._poll_result)
+
+    def _show_generation_progress(self) -> None:
+        self.progress_message.configure(text="正在分析描述和参考素材……")
+        self.progress_overlay.place(relx=0.5, rely=0.5, anchor="center")
+        self.progress_overlay.lift()
+        self.progress_bar.start(12)
+
+    def _hide_generation_progress(self) -> None:
+        self.progress_bar.stop()
+        self.progress_overlay.place_forget()
 
     def _copy_output(self) -> None:
         value = self.output.get("1.0", "end-1c").strip()

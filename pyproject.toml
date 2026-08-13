@@ -10,7 +10,10 @@ readme = "PROMPT_STUDIO.md"
 requires-python = ">=3.10"
 license = { text = "See the upstream MiniMax H3 repository license" }
 authors = [{ name = "aquafeeel" }]
-dependencies = []
+dependencies = [
+  "Pillow>=10.4",
+  "imageio-ffmpeg>=0.5.1",
+]
 
 [project.gui-scripts]
 ai-xiexiu-video-prompt-studio = "h3_prompt_optimizer.app:main"
