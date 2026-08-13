@@ -18,12 +18,10 @@ from .client import (
     ProviderConfig,
 )
 from .config import load_settings, save_settings
-from .modes import IMAGE_SUFFIXES, MODE_LABELS, MODE_SPECS, VIDEO_SUFFIXES, Mode, media_kind, validate_inputs
+from .modes import IMAGE_SUFFIXES, VIDEO_SUFFIXES, Mode, media_kind, validate_inputs
 from .prompt_builder import build_system_prompt, build_user_prompt
 from .preview import HOVER_PREVIEW_SIZE, THUMBNAIL_SIZE, load_media_preview, open_media
 from .seedance import (
-    SEEDANCE_TITLES,
-    SEEDANCE_LABELS,
     SeedanceMode,
     build_seedance_system_prompt,
     build_seedance_user_prompt,
@@ -43,9 +41,53 @@ COLORS = {
     "warning": "#9a5b13",
 }
 
-MODE_BY_LABEL = {label: mode for mode, label in MODE_LABELS.items()}
-SEEDANCE_BY_LABEL = {label: mode for mode, label in SEEDANCE_LABELS.items()}
 REWRITE_LABELS = {"严格改写": "strict", "平衡优化": "balanced", "创意增强": "creative"}
+CAPABILITY_LABELS = (
+    "自动判断",
+    "文生视频",
+    "图生视频",
+    "首尾帧生视频",
+    "尾帧生视频",
+    "多模态参考生成",
+    "视频编辑（增删改）",
+    "视频延长",
+    "轨道补齐",
+    "组合任务（参考+编辑）",
+)
+CAPABILITY_TO_SEEDANCE = {
+    "自动判断": SeedanceMode.AUTO,
+    "文生视频": SeedanceMode.T2V,
+    "图生视频": SeedanceMode.I2V,
+    "首尾帧生视频": SeedanceMode.FL_I2V,
+    "尾帧生视频": SeedanceMode.MULTI_REF,
+    "多模态参考生成": SeedanceMode.MULTI_REF,
+    "视频编辑（增删改）": SeedanceMode.VIDEO_EDIT,
+    "视频延长": SeedanceMode.VIDEO_EXTEND,
+    "轨道补齐": SeedanceMode.TRACK_FILL,
+    "组合任务（参考+编辑）": SeedanceMode.COMBINED,
+}
+
+
+def h3_mode_for_capability(capability: str, assets: list[Path], notes: dict[str, str]) -> Mode:
+    fixed = {
+        "文生视频": Mode.T2VA,
+        "图生视频": Mode.I2VA,
+        "首尾帧生视频": Mode.FL2VA,
+        "尾帧生视频": Mode.L2VA,
+    }
+    if capability in fixed:
+        return fixed[capability]
+    if capability != "自动判断":
+        return Mode.REF2VA
+    kinds = [media_kind(path) for path in assets if path.is_file()]
+    if not kinds:
+        return Mode.T2VA
+    if kinds == ["image"]:
+        note = notes.get(str(assets[0]), "")
+        return Mode.L2VA if "结束画面" in note else Mode.I2VA
+    if kinds == ["image", "image"]:
+        return Mode.FL2VA
+    return Mode.REF2VA
 PURPOSE_OPTIONS = (
     "作为起始画面",
     "作为结束画面",
@@ -117,8 +159,7 @@ class PromptStudio(tk.Tk):
         self.configure(bg=COLORS["bg"])
 
         settings = load_settings()
-        self.target = tk.StringVar(value="MiniMax H3")
-        self.mode = tk.StringVar(value=MODE_LABELS[Mode.T2VA])
+        self.mode = tk.StringVar(value="自动判断")
         self.duration = tk.StringVar(value="6")
         self.aspect = tk.StringVar(value="16:9")
         self.rewrite_mode = tk.StringVar(value="平衡优化")
@@ -145,10 +186,12 @@ class PromptStudio(tk.Tk):
         self._hover_preview: tk.Toplevel | None = None
         self._hover_preview_image: ImageTk.PhotoImage | None = None
         self._result_queue: queue.Queue[tuple[str, object]] = queue.Queue()
+        self._pending_results = 0
+        self._generation_errors: list[str] = []
 
         self._configure_styles()
         self._build_ui()
-        self._on_target_changed()
+        self._on_mode_changed()
         self.after(120, self._poll_result)
 
     def _configure_styles(self) -> None:
@@ -187,7 +230,7 @@ class PromptStudio(tk.Tk):
         footer = ttk.Frame(shell)
         footer.pack(fill="x", pady=(10, 0))
         ttk.Label(footer, textvariable=self.status, style="Muted.TLabel").pack(side="left")
-        self.footer_spec = ttk.Label(footer, text="MiniMax H3：4–15 秒 · 24 FPS · 原生立体声音频", style="Muted.TLabel")
+        self.footer_spec = ttk.Label(footer, text="一次生成 MiniMax H3 与 Seedance 2.0 两套官方格式提示词", style="Muted.TLabel")
         self.footer_spec.pack(side="right")
 
     def _build_create_tab(self) -> None:
@@ -204,16 +247,12 @@ class PromptStudio(tk.Tk):
         right.columnconfigure(0, weight=1)
         right.rowconfigure(1, weight=1)
 
-        ttk.Label(left, text="1. 选择目标模型与能力", style="Card.TLabel", font=("Segoe UI Semibold", 12)).grid(row=0, column=0, sticky="w")
+        ttk.Label(left, text="1. 选择视频能力", style="Card.TLabel", font=("Segoe UI Semibold", 12)).grid(row=0, column=0, sticky="w")
         target_row = ttk.Frame(left, style="Card.TFrame")
         target_row.grid(row=1, column=0, sticky="ew", pady=(7, 4))
         target_row.columnconfigure(0, weight=1)
-        target_row.columnconfigure(1, weight=1)
-        target_box = ttk.Combobox(target_row, state="readonly", textvariable=self.target, values=("MiniMax H3", "Seedance 2.0"))
-        target_box.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        target_box.bind("<<ComboboxSelected>>", lambda _event: self._on_target_changed())
-        self.mode_box = ttk.Combobox(target_row, state="readonly", textvariable=self.mode, values=list(MODE_LABELS.values()))
-        self.mode_box.grid(row=0, column=1, sticky="ew", padx=(4, 0))
+        self.mode_box = ttk.Combobox(target_row, state="readonly", textvariable=self.mode, values=CAPABILITY_LABELS)
+        self.mode_box.grid(row=0, column=0, sticky="ew")
         self.mode_box.bind("<<ComboboxSelected>>", lambda _event: self._on_mode_changed())
         self.mode_help = ttk.Label(left, style="Card.TLabel", foreground=COLORS["muted"], wraplength=490)
         self.mode_help.grid(row=2, column=0, sticky="w", pady=(0, 12))
@@ -331,14 +370,26 @@ class PromptStudio(tk.Tk):
         self._layout_purpose_controls(None)
         self._set_purpose_controls_enabled(False)
 
-        self.output_title = ttk.Label(right, text="4. MiniMax H3 规范提示词", style="Card.TLabel", font=("Segoe UI Semibold", 12))
+        self.output_title = ttk.Label(right, text="4. 双模型规范提示词", style="Card.TLabel", font=("Segoe UI Semibold", 12))
         self.output_title.grid(row=0, column=0, sticky="w")
         output_frame = ttk.Frame(right, style="Card.TFrame")
         output_frame.grid(row=1, column=0, sticky="nsew", pady=(7, 10))
         output_frame.rowconfigure(0, weight=1)
         output_frame.columnconfigure(0, weight=1)
-        self.output = tk.Text(output_frame, wrap="word", relief="solid", borderwidth=1, font=("Consolas", 10), undo=True)
-        self.output.grid(row=0, column=0, sticky="nsew")
+        self.output_tabs = ttk.Notebook(output_frame)
+        self.output_tabs.grid(row=0, column=0, sticky="nsew")
+        h3_output_frame = ttk.Frame(self.output_tabs, padding=5)
+        seedance_output_frame = ttk.Frame(self.output_tabs, padding=5)
+        h3_output_frame.rowconfigure(0, weight=1)
+        h3_output_frame.columnconfigure(0, weight=1)
+        seedance_output_frame.rowconfigure(0, weight=1)
+        seedance_output_frame.columnconfigure(0, weight=1)
+        self.output_tabs.add(h3_output_frame, text="MiniMax H3")
+        self.output_tabs.add(seedance_output_frame, text="Seedance 2.0")
+        self.h3_output = tk.Text(h3_output_frame, wrap="word", relief="solid", borderwidth=1, font=("Consolas", 10), undo=True)
+        self.h3_output.grid(row=0, column=0, sticky="nsew")
+        self.seedance_output = tk.Text(seedance_output_frame, wrap="word", relief="solid", borderwidth=1, font=("Consolas", 10), undo=True)
+        self.seedance_output.grid(row=0, column=0, sticky="nsew")
         self.progress_overlay = ttk.Frame(output_frame, style="Card.TFrame", padding=24)
         self.progress_message = ttk.Label(
             self.progress_overlay,
@@ -357,10 +408,10 @@ class PromptStudio(tk.Tk):
         ).pack(pady=(9, 0))
         button_row = ttk.Frame(right, style="Card.TFrame")
         button_row.grid(row=2, column=0, sticky="ew")
-        self.generate_button = ttk.Button(button_row, text="生成规范提示词", style="Accent.TButton", command=self._generate)
+        self.generate_button = ttk.Button(button_row, text="同时生成两套提示词", style="Accent.TButton", command=self._generate)
         self.generate_button.pack(side="left")
-        ttk.Button(button_row, text="复制结果", command=self._copy_output).pack(side="left", padx=8)
-        ttk.Button(button_row, text="保存为 TXT", command=self._save_output).pack(side="left")
+        ttk.Button(button_row, text="复制当前结果", command=self._copy_output).pack(side="left", padx=8)
+        ttk.Button(button_row, text="保存当前结果", command=self._save_output).pack(side="left")
 
     def _build_settings_tab(self) -> None:
         self.settings_tab.columnconfigure(1, weight=1)
@@ -385,64 +436,30 @@ class PromptStudio(tk.Tk):
         ttk.Button(self.settings_tab, text="保存非敏感设置", command=self._save_settings).grid(row=5, column=0, columnspan=2, sticky="w")
         self._on_provider_changed()
 
-    def _selected_mode(self) -> Mode:
-        return MODE_BY_LABEL[self.mode.get()]
-
     def _selected_seedance_mode(self) -> SeedanceMode:
-        return SEEDANCE_BY_LABEL[self.mode.get()]
-
-    def _on_target_changed(self) -> None:
-        if self.target.get() == "MiniMax H3":
-            self.mode_box.configure(values=list(MODE_LABELS.values()))
-            self.mode.set(MODE_LABELS[Mode.T2VA])
-            self.duration_box.configure(values=tuple(str(value) for value in range(4, 16)))
-            if self.duration.get() == "AUTO":
-                self.duration.set("6")
-            self.seedance_controls.grid_remove()
-            self.seedance_controls_2.grid_remove()
-            self.output_title.configure(text="4. MiniMax H3 规范提示词")
-            self.footer_spec.configure(text="MiniMax H3：4–15 秒 · 24 FPS · 原生立体声音频")
-        else:
-            self.mode_box.configure(values=list(SEEDANCE_LABELS.values()))
-            self.mode.set(SEEDANCE_LABELS[SeedanceMode.AUTO])
-            self.duration_box.configure(values=("AUTO",) + tuple(str(value) for value in range(4, 16)))
-            self.duration.set("AUTO")
-            self.seedance_controls.grid()
-            self.seedance_controls_2.grid()
-            self.output_title.configure(text="4. Seedance 2.0 规范提示词")
-            self.footer_spec.configure(text="Seedance 2.0：文字 / 图片 / 视频多模态提示词")
-        self._on_mode_changed()
+        return CAPABILITY_TO_SEEDANCE[self.mode.get()]
 
     def _on_mode_changed(self) -> None:
         self._active_asset = None
         self._clear_purpose_editor()
-        if self.target.get() == "Seedance 2.0":
-            mode = self._selected_seedance_mode()
-            requirements = {
-                SeedanceMode.AUTO: "根据口语意图与素材自动判断任务",
-                SeedanceMode.T2V: "仅文字，不添加素材",
-                SeedanceMode.I2V: "上传 1 张起始图片",
-                SeedanceMode.FL_I2V: "依次上传首帧、尾帧两张图片",
-                SeedanceMode.MULTI_REF: "最多 9 张图片、3 个视频，总数最多 12",
-                SeedanceMode.VIDEO_EDIT: "第一个视频是被编辑源视频",
-                SeedanceMode.VIDEO_EXTEND: "第一个视频是待向前或向后延长的源视频",
-                SeedanceMode.TRACK_FILL: "至少两个视频，按添加顺序衔接",
-                SeedanceMode.COMBINED: "第一个视频是编辑目标，其余素材提供参考",
-            }[mode]
-            self.mode_help.configure(text=f"{SEEDANCE_TITLES[mode]}：{requirements}")
-            self.assets.clear()
-            self.asset_notes.clear()
-            self.asset_purposes.clear()
-            self.asset_custom_notes.clear()
-            self._refresh_assets()
-            return
-        spec = MODE_SPECS[self._selected_mode()]
-        requirements = []
-        for label, limits in (("图片", spec.image_range), ("视频", spec.video_range)):
-            if limits[1]:
-                requirements.append(f"{label} {limits[0]}–{limits[1]} 个")
-        suffix = "；" + "，".join(requirements) if requirements else "；无需素材"
-        self.mode_help.configure(text=f"{spec.title}：{spec.summary}{suffix}")
+        if hasattr(self, "h3_output"):
+            self.h3_output.delete("1.0", "end")
+            self.h3_output.insert("1.0", "视频能力已改变，请点击“同时生成两套提示词”。")
+            self.seedance_output.delete("1.0", "end")
+            self.seedance_output.insert("1.0", "视频能力已改变，请点击“同时生成两套提示词”。")
+        requirements = {
+            "自动判断": "根据口语意图与素材自动选择两套模型中最合适的任务格式",
+            "文生视频": "仅使用文字，不添加素材",
+            "图生视频": "上传 1 张起始图片",
+            "首尾帧生视频": "依次上传首帧、尾帧两张图片",
+            "尾帧生视频": "上传 1 张结束状态图片",
+            "多模态参考生成": "最多 9 张图片、3 个视频，总数最多 12",
+            "视频编辑（增删改）": "至少上传 1 个待编辑源视频",
+            "视频延长": "至少上传 1 个待延长源视频",
+            "轨道补齐": "至少上传 2 个视频，按添加顺序衔接",
+            "组合任务（参考+编辑）": "上传源视频，并可添加图片或其他视频作为参考",
+        }[self.mode.get()]
+        self.mode_help.configure(text=f"{self.mode.get()}：{requirements}；将同时生成 H3 与 Seedance 2.0 提示词")
         self.assets.clear()
         self.asset_notes.clear()
         self.asset_purposes.clear()
@@ -450,14 +467,9 @@ class PromptStudio(tk.Tk):
         self._refresh_assets()
 
     def _add_assets(self) -> None:
-        if self.target.get() == "MiniMax H3":
-            mode = self._selected_mode()
-            no_assets = mode is Mode.T2VA
-            allowed = IMAGE_SUFFIXES if mode is not Mode.REF2VA else IMAGE_SUFFIXES | VIDEO_SUFFIXES
-        else:
-            mode = self._selected_seedance_mode()
-            no_assets = mode is SeedanceMode.T2V
-            allowed = IMAGE_SUFFIXES | VIDEO_SUFFIXES
+        capability = self.mode.get()
+        no_assets = capability == "文生视频"
+        allowed = IMAGE_SUFFIXES if capability in {"图生视频", "首尾帧生视频", "尾帧生视频"} else IMAGE_SUFFIXES | VIDEO_SUFFIXES
         if no_assets:
             messagebox.showinfo("无需素材", "文生视频模式不需要上传素材。")
             return
@@ -474,28 +486,21 @@ class PromptStudio(tk.Tk):
         self._refresh_assets(selected)
 
     def _default_asset_purposes(self, index: int) -> set[str]:
-        if self.target.get() == "MiniMax H3":
-            mode = self._selected_mode()
-            if mode is Mode.I2VA:
-                return {"作为起始画面"}
-            if mode is Mode.FL2VA:
-                return {"作为起始画面"} if index == 0 else {"作为结束画面"} if index == 1 else set()
-            if mode is Mode.L2VA:
-                return {"作为结束画面"}
-            return set()
-        mode = self._selected_seedance_mode()
-        if mode is SeedanceMode.I2V:
+        capability = self.mode.get()
+        if capability == "图生视频":
             return {"作为起始画面"}
-        if mode is SeedanceMode.FL_I2V:
+        if capability == "首尾帧生视频":
             return {"作为起始画面"} if index == 0 else {"作为结束画面"} if index == 1 else set()
+        if capability == "尾帧生视频":
+            return {"作为结束画面"}
         is_first_video = media_kind(self.assets[index]) == "video" and not any(
             media_kind(path) == "video" for path in self.assets[:index]
         )
-        if mode in {SeedanceMode.VIDEO_EDIT, SeedanceMode.COMBINED} and is_first_video:
+        if capability in {"视频编辑（增删改）", "组合任务（参考+编辑）"} and is_first_video:
             return {"作为待编辑视频"}
-        if mode is SeedanceMode.VIDEO_EXTEND and is_first_video:
+        if capability == "视频延长" and is_first_video:
             return {"作为待延长视频"}
-        if mode is SeedanceMode.TRACK_FILL:
+        if capability == "轨道补齐":
             return {"作为轨道片段"}
         return set()
 
@@ -659,9 +664,11 @@ class PromptStudio(tk.Tk):
             kind = media_kind(path)
         except (ValueError, IndexError):
             return
-        mode = self._selected_mode() if self.target.get() == "MiniMax H3" else self._selected_seedance_mode()
+        mode = self._selected_seedance_mode()
         is_first_of_kind = not any(media_kind(previous) == kind for previous in self.assets[:index])
-        visible = available_asset_purposes(self.target.get(), mode, kind, index, is_first_of_kind)
+        visible = available_asset_purposes("Seedance 2.0", mode, kind, index, is_first_of_kind)
+        if self.mode.get() == "尾帧生视频" and kind == "image" and "作为结束画面" not in visible:
+            visible = ("作为结束画面",) + visible
         for position, purpose in enumerate(visible):
             self.purpose_checks[purpose].grid(
                 row=position // 4,
@@ -679,19 +686,12 @@ class PromptStudio(tk.Tk):
         for item in self.asset_list.get_children():
             self.asset_list.delete(item)
         counters = {"image": 0, "video": 0}
-        if self.target.get() == "Seedance 2.0":
-            names = {"image": "图片", "video": "视频"}
-        else:
-            names = {"image": "图片", "video": "视频"}
+        names = {"image": "图片", "video": "视频"}
         for path in self.assets:
             try:
                 kind = media_kind(path)
                 counters[kind] += 1
-                if self.target.get() == "Seedance 2.0":
-                    label = f"@{names[kind]}{counters[kind]}"
-                else:
-                    role = "参考图" if kind == "image" else "参考视频"
-                    label = f"{role}{counters[kind]}"
+                label = f"{names[kind]}{counters[kind]}"
                 item = self.asset_list.insert("", "end", values=(label, path.name, self.asset_notes.get(str(path), "")))
                 if select_path == path:
                     self.asset_list.selection_set(item)
@@ -715,60 +715,72 @@ class PromptStudio(tk.Tk):
             messagebox.showerror("缺少 API Key", "请填写当前提示词模型供应商的 API Key，或配置对应环境变量。")
             return
         try:
-            duration = 0 if self.duration.get() == "AUTO" else int(self.duration.get())
+            duration = int(self.duration.get())
         except ValueError:
-            messagebox.showerror("时长无效", "时长必须是 AUTO 或 4–15 之间的整数。")
+            messagebox.showerror("时长无效", "同时生成两套提示词时，时长必须是 4–15 之间的整数。")
             return
-        is_h3 = self.target.get() == "MiniMax H3"
-        mode = self._selected_mode() if is_h3 else self._selected_seedance_mode()
-        errors = validate_inputs(mode, duration, self.assets) if is_h3 else validate_seedance_inputs(mode, duration, self.assets)
+        capability = self.mode.get()
+        h3_mode = h3_mode_for_capability(capability, self.assets, self.asset_notes)
+        seedance_mode = self._selected_seedance_mode()
+        h3_errors = validate_inputs(h3_mode, duration, self.assets)
+        seedance_errors = validate_seedance_inputs(seedance_mode, duration, self.assets)
+        errors = [f"MiniMax H3：{error}" for error in h3_errors]
+        errors.extend(f"Seedance 2.0：{error}" for error in seedance_errors)
         if errors:
-            messagebox.showerror("输入不符合目标模型规格", "\n".join(f"• {item}" for item in errors))
+            messagebox.showerror("输入不符合双模型规格", "\n".join(f"• {item}" for item in errors))
             return
 
         rewrite_mode = REWRITE_LABELS[self.rewrite_mode.get()]
         shot_count = 0 if self.shot_count.get() == "AUTO" else int(self.shot_count.get())
-        if is_h3:
-            system_prompt = build_system_prompt(mode, rewrite_mode, shot_count)
-            user_prompt = build_user_prompt(
-                mode, description, duration, self.aspect.get(), self.assets, self.asset_notes,
-                rewrite_mode=rewrite_mode, shot_count=shot_count,
-            )
-            label_style = "h3"
-        else:
-            system_prompt = build_seedance_system_prompt(
-                mode, rewrite_mode, shot_count, self.output_language.get(), self.complexity.get(),
-                self.subtitle_policy.get(), self.stability.get(),
-            )
-            user_prompt = build_seedance_user_prompt(
-                mode, description, duration, self.aspect.get(), self.assets, self.asset_notes,
-            )
-            label_style = "seedance"
+        h3_system_prompt = build_system_prompt(h3_mode, rewrite_mode, shot_count)
+        h3_user_prompt = build_user_prompt(
+            h3_mode, description, duration, self.aspect.get(), self.assets, self.asset_notes,
+            rewrite_mode=rewrite_mode, shot_count=shot_count,
+        )
+        seedance_system_prompt = build_seedance_system_prompt(
+            seedance_mode, rewrite_mode, shot_count, self.output_language.get(), self.complexity.get(),
+            self.subtitle_policy.get(), self.stability.get(),
+        )
+        seedance_user_prompt = build_seedance_user_prompt(
+            seedance_mode, description, duration, self.aspect.get(), self.assets, self.asset_notes,
+        )
+        self.h3_output.delete("1.0", "end")
+        self.seedance_output.delete("1.0", "end")
+        self.h3_output.insert("1.0", "正在生成 MiniMax H3 官方格式提示词……")
+        self.seedance_output.insert("1.0", "正在生成 Seedance 2.0 官方格式提示词……")
         self.generate_button.configure(state="disabled")
-        self.status.set("正在理解描述和参考素材……")
+        self.status.set("正在同时生成 MiniMax H3 与 Seedance 2.0 提示词……")
+        self._pending_results = 2
+        self._generation_errors.clear()
         self._show_generation_progress()
-        threading.Thread(
-            target=self._run_request,
-            args=(config, system_prompt, user_prompt, list(self.assets), mode, duration, label_style, is_h3),
-            daemon=True,
-        ).start()
+        jobs = (
+            ("h3", h3_system_prompt, h3_user_prompt, h3_mode, "h3"),
+            ("seedance", seedance_system_prompt, seedance_user_prompt, seedance_mode, "seedance"),
+        )
+        for target_key, system_prompt, user_prompt, mode, label_style in jobs:
+            threading.Thread(
+                target=self._run_request,
+                args=(target_key, config, system_prompt, user_prompt, list(self.assets), mode, duration, label_style),
+                daemon=True,
+            ).start()
 
     def _run_request(
-        self, config: ProviderConfig, system_prompt: str, user_prompt: str, assets: list[Path],
-        mode: Mode | SeedanceMode, duration: int, label_style: str, is_h3: bool,
+        self, target_key: str, config: ProviderConfig, system_prompt: str, user_prompt: str, assets: list[Path],
+        mode: Mode | SeedanceMode, duration: int, label_style: str,
     ) -> None:
         try:
             result = PromptLLMClient(config).optimize(system_prompt, user_prompt, assets, label_style)
-            if is_h3:
+            if target_key == "h3":
+                assert isinstance(mode, Mode)
                 result = reorder_fields(mode, result)
                 warnings = validate_output(mode, result, duration)
             else:
                 warnings = []
                 if any(marker in result for marker in ("integrated_multimodal_description:", "subject_definitions:", "[Shot 1]")):
                     warnings.append("输出疑似混入 MiniMax H3 格式，请重新生成。")
-            self._result_queue.put(("success", (result, warnings)))
+            self._result_queue.put(("success", (target_key, result, warnings)))
         except (APIError, OSError, ValueError) as exc:
-            self._result_queue.put(("error", str(exc)))
+            self._result_queue.put(("error", (target_key, str(exc))))
 
     def _poll_result(self) -> None:
         try:
@@ -776,24 +788,37 @@ class PromptStudio(tk.Tk):
         except queue.Empty:
             self.after(120, self._poll_result)
             return
-        self.generate_button.configure(state="normal")
-        self._hide_generation_progress()
         if kind == "success":
-            result, warnings = payload
-            self.output.delete("1.0", "end")
-            self.output.insert("1.0", result)
+            target_key, result, warnings = payload
+            output = self.h3_output if target_key == "h3" else self.seedance_output
+            output.delete("1.0", "end")
+            output.insert("1.0", result)
             if warnings:
-                self.status.set(f"已生成，但检测到 {len(warnings)} 项格式提醒")
-                messagebox.showwarning("格式校验提醒", "\n".join(f"• {item}" for item in warnings))
-            else:
-                self.status.set("已生成并通过本地格式校验")
+                model_name = "MiniMax H3" if target_key == "h3" else "Seedance 2.0"
+                self._generation_errors.extend(f"{model_name} 提醒：{warning}" for warning in warnings)
         else:
-            self.status.set("生成失败")
-            messagebox.showerror("生成失败", str(payload))
+            target_key, error = payload
+            model_name = "MiniMax H3" if target_key == "h3" else "Seedance 2.0"
+            output = self.h3_output if target_key == "h3" else self.seedance_output
+            output.delete("1.0", "end")
+            output.insert("1.0", f"{model_name} 生成失败：\n{error}")
+            self._generation_errors.append(f"{model_name}：{error}")
+        self._pending_results -= 1
+        if self._pending_results > 0:
+            self.progress_message.configure(text=f"已有一套完成，正在等待另一套……（剩余 {self._pending_results}）")
+            self.status.set("已有一套提示词完成，正在等待另一套……")
+        else:
+            self.generate_button.configure(state="normal")
+            self._hide_generation_progress()
+            if self._generation_errors:
+                self.status.set("双模型生成完成，但存在提示或失败项")
+                messagebox.showwarning("双模型生成结果", "\n".join(f"• {item}" for item in self._generation_errors))
+            else:
+                self.status.set("MiniMax H3 与 Seedance 2.0 提示词均已生成")
         self.after(120, self._poll_result)
 
     def _show_generation_progress(self) -> None:
-        self.progress_message.configure(text="正在分析描述和参考素材……")
+        self.progress_message.configure(text="正在同时生成 H3 与 Seedance 2.0 提示词……")
         self.progress_overlay.place(relx=0.5, rely=0.5, anchor="center")
         self.progress_overlay.lift()
         self.progress_bar.start(12)
@@ -803,21 +828,28 @@ class PromptStudio(tk.Tk):
         self.progress_overlay.place_forget()
 
     def _copy_output(self) -> None:
-        value = self.output.get("1.0", "end-1c").strip()
+        output, model_name = self._current_output()
+        value = output.get("1.0", "end-1c").strip()
         if value:
             self.clipboard_clear()
             self.clipboard_append(value)
-            self.status.set("提示词已复制")
+            self.status.set(f"{model_name} 提示词已复制")
 
     def _save_output(self) -> None:
-        value = self.output.get("1.0", "end-1c").strip()
+        output, model_name = self._current_output()
+        value = output.get("1.0", "end-1c").strip()
         if not value:
             return
-        prefix = "H3" if self.target.get() == "MiniMax H3" else "Seedance-2.0"
+        prefix = "H3" if model_name == "MiniMax H3" else "Seedance-2.0"
         path = filedialog.asksaveasfilename(defaultextension=".txt", filetypes=[("文本文件", "*.txt")], initialfile=f"{prefix}-{self.mode.get()}-prompt.txt")
         if path:
             Path(path).write_text(value, encoding="utf-8")
             self.status.set(f"已保存：{path}")
+
+    def _current_output(self) -> tuple[tk.Text, str]:
+        if self.output_tabs.index(self.output_tabs.select()) == 0:
+            return self.h3_output, "MiniMax H3"
+        return self.seedance_output, "Seedance 2.0"
 
     def _save_settings(self) -> None:
         save_settings(self.provider.get(), self.base_url.get().strip(), self.model.get().strip())
