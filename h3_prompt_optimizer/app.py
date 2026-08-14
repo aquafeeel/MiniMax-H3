@@ -614,21 +614,37 @@ class PromptStudio(tk.Tk):
         ttk.Button(button_row, text="导出 TXT", style="Secondary.TButton", command=self._save_output).pack(side="right")
 
     def _build_settings_tab(self) -> None:
-        self.settings_tab.columnconfigure(0, weight=1)
+        self.settings_tab.columnconfigure(0, weight=3)
         self.settings_tab.rowconfigure(0, weight=1)
-        settings_pages = ttk.Notebook(self.settings_tab)
-        settings_pages.grid(row=0, column=0, sticky="nsew")
-        connection_page = ttk.Frame(settings_pages, padding=(0, 18, 0, 0))
-        runninghub_page = ttk.Frame(settings_pages, padding=(0, 18, 0, 0))
-        settings_pages.add(connection_page, text="连接设置")
-        settings_pages.add(runninghub_page, text="RunningHub 配置参考")
-        connection_page.columnconfigure(0, weight=1)
-        runninghub_page.columnconfigure(0, weight=1)
 
-        card = ttk.Frame(connection_page, style="Card.TFrame", padding=28)
-        card.grid(row=0, column=0, sticky="n", pady=8)
+        settings_canvas = tk.Canvas(
+            self.settings_tab,
+            background=COLORS["bg"],
+            highlightthickness=0,
+            borderwidth=0,
+        )
+        settings_scrollbar = ttk.Scrollbar(
+            self.settings_tab, orient="vertical", command=settings_canvas.yview
+        )
+        settings_canvas.configure(yscrollcommand=settings_scrollbar.set)
+        settings_canvas.grid(row=0, column=0, sticky="nsew")
+        settings_scrollbar.grid(row=0, column=1, sticky="ns")
+        settings_content = ttk.Frame(settings_canvas)
+        settings_content.columnconfigure(0, weight=3)
+        settings_content.columnconfigure(1, weight=2)
+        content_window = settings_canvas.create_window((0, 0), window=settings_content, anchor="nw")
+        settings_content.bind(
+            "<Configure>",
+            lambda _event: settings_canvas.configure(scrollregion=settings_canvas.bbox("all")),
+        )
+        settings_canvas.bind(
+            "<Configure>",
+            lambda event: settings_canvas.itemconfigure(content_window, width=event.width),
+        )
+
+        card = ttk.Frame(settings_content, style="Card.TFrame", padding=28)
+        card.grid(row=0, column=0, sticky="new", padx=(0, 8), pady=8)
         card.columnconfigure(1, weight=1)
-        card.configure(width=820)
         ttk.Label(card, text="模型连接设置", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
         ttk.Label(
             card,
@@ -664,7 +680,7 @@ class PromptStudio(tk.Tk):
         self.provider_help = ttk.Label(
             card,
             style="CardMuted.TLabel",
-            wraplength=730,
+            wraplength=650,
             foreground=COLORS["muted"],
         )
         self.provider_help.grid(row=6, column=0, columnspan=2, sticky="w", pady=(14, 20))
@@ -677,10 +693,9 @@ class PromptStudio(tk.Tk):
         )
         self.test_connection_button.pack(side="right", padx=(0, 10))
 
-        runninghub_card = ttk.Frame(runninghub_page, style="Card.TFrame", padding=28)
-        runninghub_card.grid(row=0, column=0, sticky="n", pady=8)
+        runninghub_card = ttk.Frame(settings_content, style="Card.TFrame", padding=28)
+        runninghub_card.grid(row=0, column=1, sticky="new", padx=(8, 0), pady=8)
         runninghub_card.columnconfigure(1, weight=1)
-        runninghub_card.configure(width=820)
         ttk.Label(
             runninghub_card,
             text="RunningHub 企业共享 API 配置参考",
@@ -691,7 +706,7 @@ class PromptStudio(tk.Tk):
             text="如果你正在使用 AI邪修工具箱，并且已经开通 RunningHub 会员套餐，可以使用 RunningHub 提供的企业级共享 API 作为本软件的多模态视觉模型接口。",
             style="CardMuted.TLabel",
             foreground=COLORS["ink"],
-            wraplength=730,
+            wraplength=500,
             justify="left",
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 14))
 
@@ -710,7 +725,7 @@ class PromptStudio(tk.Tk):
                 text=value,
                 style="Card.TLabel",
                 foreground=COLORS["accent_hover"] if "URL" in label or "模型" in label else COLORS["ink"],
-                wraplength=570,
+                wraplength=360,
                 justify="left",
             ).grid(row=offset, column=1, sticky="w", padx=(18, 0), pady=5)
 
@@ -719,7 +734,7 @@ class PromptStudio(tk.Tk):
             text="填写完成后，先点击“测试连接”。测试成功即表示地址、API Key、模型 ID、OpenAI 兼容返回格式和图片多模态能力均可正常使用。",
             style="CardMuted.TLabel",
             foreground=COLORS["muted"],
-            wraplength=730,
+            wraplength=500,
             justify="left",
         ).grid(row=6, column=0, columnspan=2, sticky="w", pady=(12, 0))
         self._on_provider_changed()
