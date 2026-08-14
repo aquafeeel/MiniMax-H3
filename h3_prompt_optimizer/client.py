@@ -3,10 +3,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import base64
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
+
+from PIL import Image, ImageDraw
 
 from .media import data_url, media_label
 from .modes import media_kind
@@ -68,6 +72,43 @@ def _contains_secret(text: str) -> bool:
     return bool(re.search(r"\bsk-[A-Za-z0-9_-]{16,}\b|bearer\s+|api[_ -]?key", text, re.IGNORECASE))
 
 
+def _response_content(body: dict, context: str) -> str:
+    error = body.get("error")
+    if error:
+        if isinstance(error, dict):
+            message = error.get("message") or error.get("detail") or error.get("code")
+        else:
+            message = error
+        raise APIError(f"{context}返回错误：{message or json.dumps(error, ensure_ascii=False)}")
+
+    try:
+        choice = body["choices"][0]
+    except (KeyError, IndexError, TypeError) as exc:
+        detail = body.get("message") or body.get("detail") or body.get("msg")
+        if detail:
+            raise APIError(f"{context}返回错误：{detail}") from exc
+        raise APIError(f"{context}响应缺少 choices[0]。") from exc
+
+    content = choice.get("message", {}).get("content") if isinstance(choice, dict) else None
+    if content is None and isinstance(choice, dict):
+        content = choice.get("text")
+    if isinstance(content, list):
+        content = "".join(str(item.get("text", "")) for item in content if isinstance(item, dict))
+    if not isinstance(content, str) or not content.strip():
+        raise APIError(f"{context}未返回可用文本。")
+    return content.strip()
+
+
+def _connection_test_image_data_url() -> str:
+    image = Image.new("RGB", (64, 64), "#172033")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((8, 8, 55, 55), outline="#635bff", width=5)
+    draw.polygon(((27, 20), (27, 44), (47, 32)), fill="white")
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
 class PromptLLMClient:
     def __init__(self, config: ProviderConfig):
         self.config = config
@@ -89,46 +130,26 @@ class PromptLLMClient:
             "stream": False,
         }
         body = self._json_request(self.config.endpoint, key, payload)
-        try:
-            content = body["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError) as exc:
-            raise APIError("提示词模型响应缺少 choices[0].message.content。") from exc
-        if isinstance(content, list):
-            content = "".join(str(item.get("text", "")) for item in content if isinstance(item, dict))
-        if not isinstance(content, str) or not content.strip():
-            raise APIError("提示词模型未返回可用文本。")
-        return _strip_markdown_fence(content.strip())
+        return _strip_markdown_fence(_response_content(body, "提示词模型"))
 
     def test_connection(self) -> str:
         """Verify endpoint, credentials, model and basic image multimodal support."""
         key = self.config.resolved_key
         if not key:
             raise APIError("连通测试需要填写 API Key。")
-        transparent_pixel = (
-            "data:image/png;base64,"
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUB"
-            "AScY42YAAAAASUVORK5CYII="
-        )
+        test_image = _connection_test_image_data_url()
         payload = {
             "model": self.config.resolved_model,
             "messages": [{"role": "user", "content": [
                 {"type": "text", "text": "Inspect the attached image and reply only: OK"},
-                {"type": "image_url", "image_url": {"url": transparent_pixel}},
+                {"type": "image_url", "image_url": {"url": test_image}},
             ]}],
             "temperature": 0,
             "max_tokens": 16,
             "stream": False,
         }
         body = self._json_request(self.config.endpoint, key, payload)
-        try:
-            content = body["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError) as exc:
-            raise APIError("接口已响应，但返回格式不兼容：缺少 choices[0].message.content。") from exc
-        if isinstance(content, list):
-            content = "".join(str(item.get("text", "")) for item in content if isinstance(item, dict))
-        if not isinstance(content, str) or not content.strip():
-            raise APIError("接口已响应，但模型没有返回有效文本。")
-        return content.strip()
+        return _response_content(body, "接口")
 
     def _content_parts(self, key: str, user_prompt: str, assets: list[Path], label_style: str) -> list[dict]:
         parts: list[dict] = [{"type": "text", "text": user_prompt}]
