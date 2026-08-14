@@ -616,7 +616,16 @@ class PromptStudio(tk.Tk):
     def _build_settings_tab(self) -> None:
         self.settings_tab.columnconfigure(0, weight=1)
         self.settings_tab.rowconfigure(0, weight=1)
-        card = ttk.Frame(self.settings_tab, style="Card.TFrame", padding=28)
+        settings_pages = ttk.Notebook(self.settings_tab)
+        settings_pages.grid(row=0, column=0, sticky="nsew")
+        connection_page = ttk.Frame(settings_pages, padding=(0, 18, 0, 0))
+        runninghub_page = ttk.Frame(settings_pages, padding=(0, 18, 0, 0))
+        settings_pages.add(connection_page, text="连接设置")
+        settings_pages.add(runninghub_page, text="RunningHub 配置参考")
+        connection_page.columnconfigure(0, weight=1)
+        runninghub_page.columnconfigure(0, weight=1)
+
+        card = ttk.Frame(connection_page, style="Card.TFrame", padding=28)
         card.grid(row=0, column=0, sticky="n", pady=8)
         card.columnconfigure(1, weight=1)
         card.configure(width=820)
@@ -667,6 +676,52 @@ class PromptStudio(tk.Tk):
             action_row, text="测试连接", style="Secondary.TButton", command=self._test_connection
         )
         self.test_connection_button.pack(side="right", padx=(0, 10))
+
+        runninghub_card = ttk.Frame(runninghub_page, style="Card.TFrame", padding=28)
+        runninghub_card.grid(row=0, column=0, sticky="n", pady=8)
+        runninghub_card.columnconfigure(1, weight=1)
+        runninghub_card.configure(width=820)
+        ttk.Label(
+            runninghub_card,
+            text="RunningHub 企业共享 API 配置参考",
+            style="CardTitle.TLabel",
+        ).grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(
+            runninghub_card,
+            text="如果你正在使用 AI邪修工具箱，并且已经开通 RunningHub 会员套餐，可以使用 RunningHub 提供的企业级共享 API 作为本软件的多模态视觉模型接口。",
+            style="CardMuted.TLabel",
+            foreground=COLORS["ink"],
+            wraplength=730,
+            justify="left",
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 14))
+
+        runninghub_fields = (
+            ("接口类型", "OpenAI 兼容 FastAPI"),
+            ("国际站 Base URL", "https://llm.runninghub.ai/v1"),
+            ("推荐视觉模型 ID", "google/gemini-3.6-flash"),
+            ("API Key", "填写你在 RunningHub 企业共享 API 页面获得的 API Key，不要添加 Bearer 前缀"),
+        )
+        for offset, (label, value) in enumerate(runninghub_fields, start=2):
+            ttk.Label(runninghub_card, text=label, style="Card.TLabel").grid(
+                row=offset, column=0, sticky="nw", pady=5
+            )
+            ttk.Label(
+                runninghub_card,
+                text=value,
+                style="Card.TLabel",
+                foreground=COLORS["accent_hover"] if "URL" in label or "模型" in label else COLORS["ink"],
+                wraplength=570,
+                justify="left",
+            ).grid(row=offset, column=1, sticky="w", padx=(18, 0), pady=5)
+
+        ttk.Label(
+            runninghub_card,
+            text="填写完成后，先点击“测试连接”。测试成功即表示地址、API Key、模型 ID、OpenAI 兼容返回格式和图片多模态能力均可正常使用。",
+            style="CardMuted.TLabel",
+            foreground=COLORS["muted"],
+            wraplength=730,
+            justify="left",
+        ).grid(row=6, column=0, columnspan=2, sticky="w", pady=(12, 0))
         self._on_provider_changed()
         self._load_saved_api_key()
 
